@@ -84,7 +84,7 @@ from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
 from ..types import Frame
 from ..platforms import resolve_platform
-from .prompt import build_context, system_prompt
+from .prompt import PAGE_EMPTY, PAGE_LOADING, PAGE_MARK, build_context, page_block, system_prompt
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -329,6 +329,7 @@ class BrainConfig:
     handoff: bool = False
     paint_app: str = ""  # where a picture is drawn (prompt.paint_rule); empty: on the screen
     read_through: bool = False  # a page is read to its end before a sum of it is answered
+    page_text: bool = False  # the client reads the browser page's whole text when asked (prompt.PAGE_TEXT)
     # The Freefall app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
     # The client said it opens apps by name (capability `open`): the Linux
@@ -722,6 +723,8 @@ class CommandSink(Protocol):
 
 
 class Brain:
+    # Reads the browser pages on show (session.page_query); None: no client that can.
+    page_reader = None
     # A mutating line, or a line a `point` returns, that is denied, declined
     # or fails stops the run (public #296): the lines after it were planned
     # on it having run, and a failed `open` would leave queued typing aimed
@@ -834,6 +837,7 @@ class Brain:
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self._inspect_source: Frame | None = None
+        self._page: str | None = None  # page text the last turn asked for, for the next turn's context
         self._retry_zoom: tuple[Frame, list[Frame]] | None = None
         self.interrupted = asyncio.Event()
         self._reading: asyncio.Timeout | None = None  # the wait for the model's next chunk
@@ -948,7 +952,7 @@ class Brain:
         self._spoke = False  # a say or answer line ran in this run
         self._answered = False  # an answer line ran since the last refused draw-only done
         self._draw_refused = False  # a done after only drawings was refused in this run
-        self._ran_action = False  # an action (click, type, press, ...) ran in this run
+        self._ran_action = self._page_read = False  # an action (click, type, press, ...) ran in this run
         self._drew = False  # a drawing (box, circle, ...) ran in this run
         self._drawings = 0  # how many: a picture is many, marking a target is one or two
 
@@ -1994,6 +1998,11 @@ class Brain:
                 assessment.cancel()  # each line the pointer returns is gated on its own
             await self._point(cmd, timing, frame)
             return
+        if cmd.verb == "note" and self.cfg.page_text and cmd.args["text"].strip() == PAGE_MARK:
+            if assessment is not None:
+                assessment.cancel()  # reading is no action: nothing to gate
+            await self._read_page(cmd, timing)
+            return
         # A note belongs to the task at dispatch, even if the active task
         # changes while we wait for the client to accept the command. A CLI
         # run keeps its notes on its own task (note_task_id).
@@ -2259,6 +2268,38 @@ class Brain:
         # button went down, not where the plan dropped it.
         if self.stops_on_refused_line and (cmd.verb in MUTATING or cmd.verb == "release"):
             self.killswitch.trigger(why)
+
+    async def _read_page(self, cmd: Command, timing: ActionTiming) -> None:
+        """`note "@page"`: the client reads the browser pages on show; their
+        text is in the next turn's context, once. The note itself is not kept."""
+        timing.extra["verdict"] = "allow"
+        self._inspected = True  # guide: the answer comes with the next turn
+        pages = None
+        if self.page_reader is not None:
+            try:
+                pages = await self.page_reader()
+            except Exception as exc:  # a client that went away: the model reads by scrolling
+                timing.extra["error"] = error_text(exc)
+        block = page_block(pages)
+        timing.dispatched_t = self.clock.now()
+        timing.extra["page_chars"] = len(block or "")
+        if block:
+            self._page = block
+            self._page_read = True
+            self.confirmed.append(f"{cmd.raw} (page text read, {len(block)} chars)")
+        else:
+            self.confirmed.append(f"{cmd.raw} (no page text)")
+            # A page that is there but empty is still loading; none at all is no browser page.
+            self.feedback.append(PAGE_LOADING if pages else PAGE_EMPTY)
+        self.print(f"  page text: {len(block or '')} chars")
+        # The log holds what was read by size and title, not the page.
+        self._log(
+            "page_text",
+            turn=self._turn_no,
+            chars=len(block or ""),
+            pages=[str(p.get("title") or "")[:80] for p in pages or []],
+        )
+        self._finish_timing(timing)
 
     async def _point(self, cmd: Command, timing: ActionTiming, frame: Frame) -> None:
         """Hand one instruction to the pointer lane; gate and run each line it returns."""
@@ -2547,13 +2588,21 @@ class Brain:
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            page=self._page,
         )
         context = build_context(**parts)
-        # Private hints (the user's memory) and per-app notes reach the model but never the run log.
+        # Private hints (the user's memory) and per-app notes reach the model but never the run log;
+        # of a page's text the log keeps the size.
         logged = build_context(
-            **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
+            **{
+                **parts,
+                "hints": [h for h in self.hints if h not in self.private_hints],
+                "app_notes": None,
+                "page": f"Page text you asked for: {len(self._page)} chars (not logged)" if self._page else None,
+            }
         )
         self.feedback = []
+        self._page = None
         images = list(frames) + self.extra_images
         self.extra_images = []
         prompt = system_prompt(
@@ -2571,6 +2620,7 @@ class Brain:
             handoff=self.cfg.handoff,
             paint_app=self.cfg.paint_app,
             read_through=self.cfg.read_through,
+            page_text=self.cfg.page_text,
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
@@ -3169,6 +3219,10 @@ class Brain:
         drawing with a spoken answer (say or answer). Saying "Skipping the
         ad." does not skip it."""
         if self.cfg.guide or self.cfg.dry_run or not self._drew or self._ran_action:
+            return False
+        if self._page_read:
+            # The task was answered from the page's text (note "@page"):
+            # reading was the work, the answer is the reply.
             return False
         task = getattr(self, "task", "") or ""
         if show_task(task):
@@ -3783,6 +3837,7 @@ class Brain:
             # _turn hands these to the model and clears them; a turn planned
             # again after a model blip gets them back.
             feedback_before, images_before = list(self.feedback), list(self.extra_images)
+            page_before = self._page
             # _plan advances the planned focus and pointer as each line streams
             # in, before it runs; a turn dropped unrun (the early wait below)
             # gets them back, so the next plan is gated against the real ones.
@@ -3842,6 +3897,7 @@ class Brain:
                     self._note_wait("early_wait", step)
                     # The dropped turn took this feedback and these pictures with it.
                     self.feedback = feedback_before + [f for f in self.feedback if f not in feedback_before]
+                    self._page = self._page or page_before
                     self.extra_images = images_before + self.extra_images
                     self._inspect_source = source
                     self._turn_mutated = True  # the same checks again before the new plan acts
@@ -3888,6 +3944,7 @@ class Brain:
                     # The failed call took the previous turn's feedback and
                     # extra pictures with it: the same turn gets them again.
                     self.feedback = feedback_before + [f for f in self.feedback if f not in feedback_before]
+                    self._page = self._page or page_before
                     self.extra_images = images_before + self.extra_images
                     turn -= 1  # the same turn again
                     continue

@@ -140,6 +140,10 @@ impl Held {
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty() && self.buttons.is_empty()
     }
+    /// A mouse button is down: the moves that follow are a stroke or a drag.
+    pub fn dragging(&self) -> bool {
+        !self.buttons.is_empty()
+    }
     pub fn keys(&self) -> &[String] {
         &self.keys
     }

@@ -4,7 +4,7 @@
 
 use freefall_client_core::backend::{Accessibility, AxAction};
 use freefall_client_core::privacy::{AxNode, ProcessProbe, SECURE_ROLE, TargetBinding};
-use freefall_client_core::protocol::AxElement;
+use freefall_client_core::protocol::{AxElement, PageText};
 
 use crate::atspi::{self, Listed, PRESS_ACTIONS, Source};
 
@@ -63,6 +63,11 @@ impl<S: Source> Accessibility for AtspiAx<S> {
             AxAction::Focus => self.src.grab_focus(&found).map(|_| "ax-focus"),
             AxAction::Insert(text) => self.src.insert_text(&found, text).map(|_| "ax-insert"),
         }
+    }
+
+    fn pages(&mut self, target: Option<TargetBinding>, max_chars: usize) -> Result<Vec<PageText>, String> {
+        let target = target.map(|t| (t, self.probe.as_ref()));
+        atspi::read_pages(&mut self.src, target, Some(std::process::id()), max_chars)
     }
 }
 

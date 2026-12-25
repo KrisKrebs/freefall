@@ -283,6 +283,14 @@ fn confirmations_are_denied_and_queries_never_read_other_apps() {
         brain.expect("ax.result"),
         json!({"query_id": "q1", "app": null, "elements": []})
     );
+    // The text of the pages on show is never read for a brain that asks a
+    // client that did not offer it (capability page.text): no pages.
+    brain.say("ax.query", json!({"query_id": "q2", "page": true}));
+    c.pump(T).unwrap();
+    assert_eq!(
+        brain.expect("ax.result"),
+        json!({"query_id": "q2", "app": null, "elements": [], "pages": []})
+    );
     assert!(h.ax_reads.borrow().is_empty());
 }
 

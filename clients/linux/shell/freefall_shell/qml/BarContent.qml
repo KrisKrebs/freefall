@@ -11,8 +11,13 @@ Item {
     property bool open: false
     property bool gear: false  // the settings row: who pays, and what is left
     readonly property bool asking: shell.question.kind !== undefined
-    readonly property bool panelShown: open || asking || shell.expanded
     readonly property bool busy: shell.active || shell.talking
+    // While Freefall works with the real mouse, the history stays folded: the
+    // panel would lie over the app it works in (over the canvas it draws on),
+    // and it is in every screenshot the model plans from. It is back when the
+    // task is done; a click on the orb opens it at any time.
+    readonly property bool acting: shell.active && shell.mode === "drive"
+    readonly property bool panelShown: open || asking || (shell.expanded && !acting)
     readonly property color accent: shell.talking ? "#ff453a" : shell.active ? "#30d158" : shell.connected ? "#4285ff" : "#98989d"
     width: panelShown ? 576 : Math.max(pill.width + 24, 96)
     height: (panelShown ? plate.y + plate.height : pill.y + pill.height) + 10

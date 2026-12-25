@@ -3,7 +3,7 @@
 
 use crate::plan::PlannedEvent;
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
-use crate::protocol::{AxElement, DisplayInfo, Mode};
+use crate::protocol::{AxElement, DisplayInfo, Mode, PageText};
 
 /// One encoded frame.
 #[derive(Debug, Clone)]
@@ -56,6 +56,13 @@ pub trait Accessibility {
     /// Act on an element without the pointer (invoke, focus, set value).
     /// Returns the `observed.via` value: ax-press, ax-focus, ax-insert, ax-value.
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;
+    /// The text of the documents on show (browser pages), whole pages and
+    /// not only what the screen shows, at most `max_chars` in all. With a
+    /// target only that process's; password fields are never read. A
+    /// platform without it has no pages.
+    fn pages(&mut self, _target: Option<TargetBinding>, _max_chars: usize) -> Result<Vec<PageText>, String> {
+        Ok(Vec::new())
+    }
 }
 
 pub trait Input {

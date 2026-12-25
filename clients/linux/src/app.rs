@@ -258,6 +258,8 @@ fn run(a: &AppArgs) -> Result<(), String> {
         // `open "Name"` starts an app from its menu entry (launch.rs).
         cfg.capabilities.push("open".into());
     }
+    // The text of the browser pages on show, when the brain asks (atspi::read_pages).
+    cfg.capabilities.push("page.text".into());
     if a.draw {
         cfg.capabilities.push("draw".into());
         // The overlay is a window like any other: a full-screen frame shows

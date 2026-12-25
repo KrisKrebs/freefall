@@ -317,7 +317,7 @@ mod linux {
     use super::*;
     use freefall_client_core::backend::{Accessibility, AxAction, Input};
     use freefall_client_core::privacy::{AxNode, ProcessProbe};
-    use freefall_client_core::protocol::AxElement;
+    use freefall_client_core::protocol::{AxElement, PageText};
 
     use crate::display::{self, DisplayServer};
     use crate::proc::ProcProbe;
@@ -454,12 +454,17 @@ mod linux {
     fn ax_backend(atspi: Option<atspi_dbus::DbusSource>) -> Box<dyn Accessibility> {
         match atspi {
             Some(src) => Box::new(ax::AtspiAx::new(src, Box::new(ProcProbe))),
-            None => Box::new(NoAccessibility),
+            None => Box::new(NoAccessibility { pages: None }),
         }
     }
 
-    /// Full screen: no target, so no app's tree is ever read.
-    struct NoAccessibility;
+    /// Full screen: no target, so no app's elements are read or acted on.
+    /// The text of the browser pages on show is read when the brain asks
+    /// for it (`page.text`): the bus is connected then, not before, and
+    /// without announcing an assistive technology to the desktop.
+    struct NoAccessibility {
+        pages: Option<atspi_dbus::DbusSource>,
+    }
 
     impl Accessibility for NoAccessibility {
         fn tree(&mut self, _t: TargetBinding, _r: [f64; 4], _f: [u32; 2]) -> Result<Vec<AxNode>, String> {
@@ -467,6 +472,17 @@ mod linux {
         }
         fn act(&mut self, _t: TargetBinding, _e: &AxElement, _a: &AxAction) -> Result<&'static str, String> {
             Err("no_target_app".into())
+        }
+        fn pages(&mut self, _t: Option<TargetBinding>, max_chars: usize) -> Result<Vec<PageText>, String> {
+            if self.pages.is_none() {
+                self.pages = Some(atspi_dbus::DbusSource::connect_quiet()?);
+            }
+            let src = self.pages.as_mut().ok_or("no accessibility bus")?;
+            let read = atspi::read_pages(src, None, Some(std::process::id()), max_chars);
+            if read.is_err() {
+                self.pages = None; // a bus that went away is connected again next time
+            }
+            read
         }
     }
 

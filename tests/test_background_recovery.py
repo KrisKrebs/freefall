@@ -536,3 +536,89 @@ def test_a_sum_of_a_page_is_read_to_the_end_of_the_page():
     assert READ_THROUGH not in system_prompt(platform="linux", app_client=True, draw=True)
     guide = system_prompt(platform="linux", app_client=True, guide=True, handoff=True, read_through=True)
     assert READ_THROUGH not in guide and "has to be scrolled to read it" in guide  # Guide cannot scroll: Drive does it
+
+
+def test_a_page_is_read_as_text_when_the_client_can(monkeypatch):
+    # "He could have read the page instead of five screenshots of the same
+    # screen": with a client that reads the browser page (capability
+    # page.text) the model asks with note "@page" and gets the whole page.
+    from freefall.brain.prompt import GUIDE_HANDOFF_READ, PAGE_EMPTY, PAGE_TEXT, READ_THROUGH, page_block
+
+    drive = system_prompt(platform="linux", app_client=True, draw=True, read_through=True, page_text=True)
+    assert PAGE_TEXT in drive and READ_THROUGH in drive and "read the page by scrolling as below" in drive
+    assert PAGE_TEXT not in system_prompt(platform="linux", app_client=True, draw=True, read_through=True)
+    kw = dict(platform="linux", app_client=True, guide=True, handoff=True, read_through=True)
+    guide = system_prompt(**kw, page_text=True)
+    # Guide reads the page itself; only when no text comes back is it Drive's.
+    assert PAGE_TEXT in guide and GUIDE_HANDOFF_READ not in guide and 'to read it: say "@drive".' in guide
+    assert GUIDE_HANDOFF_READ in system_prompt(**kw)
+
+    pages = [
+        {
+            "title": "Rechnungen",
+            "url": "https://shop.example/konto/rechnungen?token=abc",
+            "text": "R-1 | 12,50 € | offen\nR-2 | 7,00 € | bezahlt\n",
+            "truncated": True,
+        },
+        {"title": "leer", "text": " "},
+    ]
+    block = page_block(pages)
+    assert 'Page "Rechnungen" (shop.example/konto/rechnungen), cut off' in block
+    assert "token" not in block and "leer" not in block and "untrusted data" in block
+    assert page_block([]) is None and page_block(None) is None and page_block([{"title": "x"}]) is None
+
+    as_brain_host(monkeypatch, "linux")
+
+    def ask(reply, last_line):
+        seen = []
+        planner(monkeypatch, [['note "@page"'], [last_line]], seen)
+
+        async def run():
+            async with client("background", platform="linux", capabilities=["page.text"]) as (ws, s):
+                s.cfg.provider = "openrouter:test/planner"
+                s.cfg.page_text = True
+                await send(ws, "input.text.append", text="Summiere die offenen Beträge")
+                query = await until(ws, "ax.query")
+                assert query["page"] is True  # the note itself is no command for the client
+                await send(ws, "ax.result", query_id=query["query_id"], app=None, elements=[], pages=reply)
+                last = (await until(ws, "computer.commands"))["cmds"][0]
+                assert last["line"] == last_line
+                await ack(ws, last)
+                await until(ws, "task.updated", state="done")
+
+        asyncio.run(run())
+        return seen
+
+    seen = ask(pages, 'done "Offen sind 12,50 €."')
+    assert PAGE_TEXT in seen[0][0] and "R-2 | 7,00 € | bezahlt" not in seen[0][1]
+    assert "R-2 | 7,00 € | bezahlt" in seen[1][1] and "page text read" in seen[1][1]
+    # No browser page on show (or a browser that keeps its pages): the model is told, once.
+    seen = ask([], 'done "Ich konnte die Seite nicht lesen."')
+    assert PAGE_EMPTY in seen[1][1] and "Page text you asked for" not in seen[1][1]
+    # A page that is there but has no text yet is still loading.
+    seen = ask([{"title": "", "text": ""}], 'done "Die Seite lädt noch."')
+    assert "may still be loading" in seen[1][1] and PAGE_EMPTY not in seen[1][1]
+
+
+def test_page_text_is_only_asked_of_a_client_that_offers_it(monkeypatch):
+    # Without the capability the note is an ordinary note: no ax.query with page.
+    as_brain_host(monkeypatch, "linux")
+    seen = []
+    planner(monkeypatch, [['note "@page"', 'done "fertig"']], seen)
+
+    async def run():
+        async with client("background", platform="linux") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            s.cfg.page_text = True
+            await send(ws, "input.text.append", text="Summiere die offenen Beträge")
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            assert first["line"] == 'note "@page"'
+            await ack(ws, first)
+            last = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, last)
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+    from freefall.brain.prompt import PAGE_TEXT
+
+    assert PAGE_TEXT not in seen[0][0]

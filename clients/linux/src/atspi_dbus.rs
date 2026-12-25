@@ -21,6 +21,7 @@ const COMPONENT: &str = "org.a11y.atspi.Component";
 const TEXT: &str = "org.a11y.atspi.Text";
 const EDITABLE: &str = "org.a11y.atspi.EditableText";
 const ACTION: &str = "org.a11y.atspi.Action";
+const DOCUMENT: &str = "org.a11y.atspi.Document";
 /// ATSPI_COORD_TYPE_SCREEN.
 const COORD_SCREEN: u32 = 0;
 /// A busy application must not stall the client.
@@ -40,16 +41,30 @@ impl DbusSource {
     /// Called only for Private mode (an element table of the bound target);
     /// full-screen sessions never connect, so they never switch it on.
     pub fn connect() -> Result<DbusSource, String> {
+        Self::connect_as(true)
+    }
+
+    /// Connect without announcing an assistive technology: for the text of
+    /// browser pages with the whole screen shared. A browser gives its pages
+    /// when it was started for it (Chrome: --force-renderer-accessibility),
+    /// and the announcement is a desktop setting that outlives the session.
+    pub fn connect_quiet() -> Result<DbusSource, String> {
+        Self::connect_as(false)
+    }
+
+    fn connect_as(announce: bool) -> Result<DbusSource, String> {
         let session = Connection::session().map_err(e)?;
         // org.a11y.Status.IsEnabled = true: GTK4 and Qt only expose their
         // trees once an assistive technology is announced. Best effort.
-        let _ = session.call_method(
-            Some("org.a11y.Bus"),
-            "/org/a11y/bus",
-            Some("org.freedesktop.DBus.Properties"),
-            "Set",
-            &("org.a11y.Status", "IsEnabled", Value::from(true)),
-        );
+        if announce {
+            let _ = session.call_method(
+                Some("org.a11y.Bus"),
+                "/org/a11y/bus",
+                Some("org.freedesktop.DBus.Properties"),
+                "Set",
+                &("org.a11y.Status", "IsEnabled", Value::from(true)),
+            );
+        }
         let address: String = session
             .call_method(
                 Some("org.a11y.Bus"),
@@ -164,6 +179,19 @@ impl Source for DbusSource {
 
     fn text(&mut self, o: &ObjRef, max: i32) -> Option<String> {
         self.call(&o.bus, &o.path, TEXT, "GetText", &(0i32, max)).ok()
+    }
+
+    fn role_name(&mut self, o: &ObjRef) -> Result<(u32, String), String> {
+        let role: u32 = self.call(&o.bus, &o.path, ACCESSIBLE, "GetRole", &())?;
+        Ok((role, self.prop(&o.bus, &o.path, ACCESSIBLE, "Name").unwrap_or_default()))
+    }
+
+    fn states(&mut self, o: &ObjRef) -> Result<Vec<u32>, String> {
+        self.call(&o.bus, &o.path, ACCESSIBLE, "GetState", &())
+    }
+
+    fn doc_url(&mut self, o: &ObjRef) -> Option<String> {
+        self.call(&o.bus, &o.path, DOCUMENT, "GetAttributeValue", &("DocURL",)).ok()
     }
 
     fn do_action(&mut self, o: &ObjRef, preferred: &[&str]) -> Result<(), String> {

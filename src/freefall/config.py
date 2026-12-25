@@ -222,6 +222,9 @@ class Config:
     # A sum, a count or "all entries" of a page is read to its end, screen by
     # screen, before it is answered (prompt.READ_THROUGH).
     read_through: bool = False
+    # The model may ask for the whole text of the browser page on show
+    # (prompt.PAGE_TEXT); only with a client that reads it (capability page.text).
+    page_text: bool = False
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
 

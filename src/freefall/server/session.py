@@ -1203,8 +1203,11 @@ class Session:
                 handoff=cfg.handoff and not self.local,
                 paint_app="" if self.local else cfg.paint_app,
                 read_through=cfg.read_through and not self.local,
+                page_text=cfg.page_text and "page.text" in self.capabilities and not self.local,
             ),
         )
+        if b.cfg.page_text:
+            b.page_reader = self.page_query
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
         if planning and self.draw_notes:
@@ -1960,6 +1963,17 @@ class Session:
         if self.frame_guard is not None:
             self.frame_guard.learn(self.ax_frame, self.ax_windows)
         return [e for e in reply.get("elements", []) if isinstance(e, dict)]
+
+    async def page_query(self):
+        """The text of the browser pages on show (a client with capability
+        page.text): whole pages, not only the part on the screen. The client
+        takes up to its own time limit for a long page."""
+        key = "page_" + uuid.uuid4().hex
+        reply = await self.request(key, "ax.query", 14.0, query_id=key, page=True)
+        if not reply:
+            return None
+        pages = reply.get("pages")
+        return [p for p in pages if isinstance(p, dict)] if isinstance(pages, list) else None
 
     async def refresh_guard(self):
         """Fetch window rects for the client's newest frame size; the guard

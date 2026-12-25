@@ -6,6 +6,8 @@
 //! posts system input through XTest (X11) or the RemoteDesktop portal
 //! (Wayland); both use the operations below.
 
+use std::time::Duration;
+
 use freefall_client_core::backend::Input;
 use freefall_client_core::lines::Button;
 use freefall_client_core::plan::{Held, PlannedEvent};
@@ -85,14 +87,41 @@ pub fn ops(events: &[PlannedEvent]) -> Result<Vec<Op>, String> {
 pub fn drive_post(
     held: &mut Held,
     events: &[PlannedEvent],
+    send: impl FnMut(&PlannedEvent) -> Result<(), String>,
+) -> Result<&'static str, String> {
+    drive_post_paced(held, events, send, std::thread::sleep)
+}
+
+/// How long the pointer rests on each point of a stroke. An application reads
+/// the pointer once per frame it draws: of fifty points posted in a
+/// millisecond a paint program saw eight, and a gear became a lopsided
+/// polygon (a browser on Wayland; a slow X server happened to keep up). A
+/// rest longer than a frame at 60 Hz, and every point is a corner of the line.
+pub const STROKE_REST: Duration = Duration::from_millis(24);
+
+/// `drive_post` with the rests handed to `rest`: after a button goes down,
+/// and after every move while one is held (a drawn stroke, a drag).
+pub fn drive_post_paced(
+    held: &mut Held,
+    events: &[PlannedEvent],
     mut send: impl FnMut(&PlannedEvent) -> Result<(), String>,
+    mut rest: impl FnMut(Duration),
 ) -> Result<&'static str, String> {
     for event in events {
+        // The button goes up where the stroke's last point was seen.
         if let Err(err) = send(event) {
             let _ = release_with(held, Held::let_go_events, &mut send);
             return Err(err);
         }
         held.apply(event);
+        let in_stroke = match event {
+            PlannedEvent::MouseDown { .. } => true,
+            PlannedEvent::MouseMove { .. } => held.dragging(),
+            _ => false,
+        };
+        if in_stroke {
+            rest(STROKE_REST);
+        }
     }
     Ok("hid-events")
 }
@@ -343,6 +372,24 @@ mod tests {
         assert_eq!(via, "hid-events");
         assert_eq!(sent, events);
         assert_eq!(held.names(), vec!["shift", "mouse_left"]);
+
+        // A stroke rests on each of its points (the press and every move
+        // with the button down), so the application sees them all; a move
+        // with no button down, a key and the release do not wait.
+        let mut paced = Held::default();
+        let stroke = vec![
+            PlannedEvent::MouseMove { x: 10.0, y: 20.0 },
+            PlannedEvent::MouseDown { button: Button::Left },
+            PlannedEvent::MouseMove { x: 50.0, y: 60.0 },
+            PlannedEvent::MouseMove { x: 70.0, y: 60.0 },
+            PlannedEvent::MouseUp { button: Button::Left },
+            PlannedEvent::MouseMove { x: 5.0, y: 5.0 },
+            PlannedEvent::KeyDown { key: "shift".into() },
+        ];
+        let mut rests = Vec::new();
+        drive_post_paced(&mut paced, &stroke, |_| Ok(()), |d| rests.push(d)).unwrap();
+        assert_eq!(rests, vec![STROKE_REST; 3]);
+        assert!(STROKE_REST > Duration::from_millis(17), "longer than a frame at 60 Hz");
 
         // A stop moves the held button back to where it went down first.
         let mut released = Vec::new();

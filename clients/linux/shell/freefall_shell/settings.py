@@ -140,6 +140,8 @@ def brain_env(values: dict) -> dict[str, str]:
         "FREEFALL_READ_THROUGH": "1",  # a sum of a page is read to the page's end first
         "FREEFALL_USAGE_FILE": str(config_dir() / "usage.jsonl"),
     }
+    # A sum over a page: the client reads the browser page, the model does not scroll it.
+    env["FREEFALL_PAGE_TEXT"] = "1"
     if values.get("paint_app"):
         env["FREEFALL_PAINT_APP"] = str(values["paint_app"])
     if values.get("max_seconds"):  # a picture drawn with the mouse takes minutes

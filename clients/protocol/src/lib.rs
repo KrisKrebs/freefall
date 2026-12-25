@@ -323,6 +323,22 @@ pub struct AxResult {
     pub elements: Vec<AxElement>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<[u32; 2]>,
+    /// The answer to a query with `page`: the text of the pages on show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<Vec<PageText>>,
+}
+
+/// The text of one document on show (a browser page), in reading order:
+/// what the page holds, not only the part of it on the screen.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct PageText {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    pub text: String,
+    /// The page holds more than `text` (a size or time limit cut it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
 }
 
 // ------------------------------------------------------------------ brain -> client
@@ -427,6 +443,10 @@ pub struct AxQuery {
     pub query_id: String,
     #[serde(default)]
     pub app: Option<String>,
+    /// Asks for the text of the pages on show instead of the elements. Only
+    /// sent to clients whose capabilities include `page.text`.
+    #[serde(default)]
+    pub page: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

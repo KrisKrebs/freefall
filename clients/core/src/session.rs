@@ -139,6 +139,8 @@ fn leaves_field_then_types(line: &Line) -> bool {
 
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
+/// The text of the pages on show, in all: about fifteen thousand tokens.
+const MAX_PAGE_CHARS: usize = 60_000;
 
 const POINTER_REFUSAL_HINT: &str =
     "Background pointer input refused. Check that the requested point is inside the target window and unobstructed.";
@@ -533,6 +535,30 @@ impl<T: Transport> Client<T> {
                     },
                 )?;
             }
+            BrainEvent::AxQuery(q) if q.page == Some(true) => {
+                // The pages on show: the bound target's in a private session
+                // (none without one), any browser's with the whole screen
+                // shared. A failed read is an empty answer, not the session's end.
+                let asked = self.cfg.capabilities.iter().any(|c| c == "page.text");
+                let pages = match (&self.cfg.scope, self.binding()) {
+                    _ if !asked => Vec::new(),
+                    (CaptureScope::Private { .. }, None) => Vec::new(),
+                    (CaptureScope::Private { .. }, target) => self.b.ax.pages(target, MAX_PAGE_CHARS).unwrap_or_default(),
+                    (CaptureScope::FullScreen { .. }, _) => self.b.ax.pages(None, MAX_PAGE_CHARS).unwrap_or_default(),
+                };
+                let chars: usize = pages.iter().map(|p| p.text.chars().count()).sum();
+                self.log.push(format!("page text: {} pages, {chars} chars", pages.len()));
+                self.send(
+                    ev::AX_RESULT,
+                    &AxResult {
+                        query_id: q.query_id.clone(),
+                        app: None,
+                        elements: Vec::new(),
+                        frame: None,
+                        pages: Some(pages),
+                    },
+                )?;
+            }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
                 let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
@@ -553,6 +579,7 @@ impl<T: Transport> Client<T> {
                         app,
                         elements,
                         frame,
+                        pages: None,
                     },
                 )?;
             }

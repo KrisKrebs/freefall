@@ -13,9 +13,11 @@
 //!   from its state set, so typing into it can be refused without a yes.
 //! - Hidden subtrees (no SHOWING state) are skipped, and the walk is capped.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
 
 use freefall_client_core::privacy::{AxNode, ProcessProbe, SECURE_ROLE, TargetBinding};
+use freefall_client_core::protocol::PageText;
 
 /// AT-SPI role name (Accessible.GetRoleName) to a normalized role. The second
 /// value is true for protected text, listed by role and frame only.
@@ -64,6 +66,8 @@ fn is_dialog_name(role_name: &str) -> bool {
 
 /// AtspiStateType bits used here.
 pub mod state {
+    pub const ACTIVE: u32 = 1;
+    pub const CHECKED: u32 = 4;
     pub const ENABLED: u32 = 8;
     pub const FOCUSED: u32 = 12;
     pub const SENSITIVE: u32 = 24;
@@ -174,6 +178,18 @@ pub trait Source {
     /// Application name (the root accessible's Name), for `--private`.
     fn app_name(&mut self, app: &ObjRef) -> Option<String> {
         self.info(app).ok().map(|i| i.name)
+    }
+    /// Role and name only: a page has thousands of nodes, and `info` is
+    /// seven calls for each.
+    fn role_name(&mut self, obj: &ObjRef) -> Result<(u32, String), String> {
+        self.info(obj).map(|i| (i.role, i.name))
+    }
+    fn states(&mut self, obj: &ObjRef) -> Result<Vec<u32>, String> {
+        self.info(obj).map(|i| i.states)
+    }
+    /// The address of a document (Document.GetAttributeValue "DocURL").
+    fn doc_url(&mut self, _doc: &ObjRef) -> Option<String> {
+        None
     }
     /// Action.DoAction on the first action named in `preferred`. An element
     /// with none of them is refused: action 0 could be anything.
@@ -378,6 +394,288 @@ pub fn read_tree(
         }
     }
     Ok((roots, w.listed))
+}
+
+// ------------------------------------------------------------------ page text
+//
+// A screenshot is one screen of a page. The page itself (every row of a long
+// list, down to its end) is in the browser's accessibility tree: the text of
+// each document on show is written out in reading order, a line for a block,
+// a table row on one line. Password fields are never asked for their text.
+
+pub const ROLE_DOCUMENT_WEB: u32 = 95;
+const ROLE_STATIC: u32 = 116;
+const ROLE_IMAGE: u32 = 27;
+const ROLE_ENTRY: u32 = 79;
+const ROLE_SPIN_BUTTON: u32 = 52;
+const ROLE_COMBO_BOX: u32 = 11;
+const ROLE_CHECK_BOX: u32 = 7;
+const ROLE_RADIO_BUTTON: u32 = 44;
+const ROLE_SEPARATOR: u32 = 50;
+const ROLE_TABLE_ROW: u32 = 90;
+/// Table cell, column header, row header, table column header, table row header.
+const CELLS: [u32; 5] = [56, 10, 47, 57, 58];
+/// Roles that start a line of their own: list, list item, menu item, panel,
+/// table, footer, header, paragraph, caption, document frame, heading,
+/// section, form, tree item, document web, comment, grouping, block quote,
+/// definition, article, landmark, log, description list, term and value, footnote.
+const BLOCKS: [u32; 26] = [
+    31, 32, 35, 39, 55, 71, 72, 73, 81, 82, 83, 85, 87, 91, 95, 97, 99, 105, 108, 109, 110, 111, 121, 122, 123, 124,
+];
+/// Nothing below these holds a document: menu bar, menu, tool bar, tree,
+/// tree table, tab list, status bar, terminal, text, entry, table, list, password text.
+const NO_DOCUMENT_BELOW: [u32; 13] = [34, 33, 63, 65, 66, 38, 54, 60, 61, 79, 55, 31, ROLE_PASSWORD_TEXT];
+
+pub const MAX_PAGES: usize = 3;
+/// Nodes read for the text of one query; a long shop page has a few thousand.
+pub const MAX_PAGE_NODES: usize = 20_000;
+/// Nodes looked at per application to find its documents.
+pub const MAX_FIND_NODES: usize = 1500;
+/// Time to look for documents: in one application, and in all of them.
+pub const FIND_BUDGET: Duration = Duration::from_millis(900);
+pub const FIND_BUDGET_ALL: Duration = Duration::from_secs(4);
+pub const PAGE_BUDGET: Duration = Duration::from_secs(7);
+/// Text of one field, and of a node that keeps its text in the Text interface.
+const MAX_FIELD_TEXT: i32 = 200;
+const MAX_LEAF_TEXT: i32 = 4000;
+
+struct Found {
+    obj: ObjRef,
+    title: String,
+    active: bool,
+}
+
+/// The documents on show below `app`, breadth first: a page sits a few
+/// levels under the window, the application's own controls are not searched
+/// to their leaves.
+fn find_documents(src: &mut dyn Source, app: &ObjRef, until: Instant) -> Vec<Found> {
+    let deadline = until.min(Instant::now() + FIND_BUDGET);
+    let mut out = Vec::new();
+    let mut queue = VecDeque::from([(app.clone(), 0usize, false)]);
+    let mut seen = 0;
+    while let Some((obj, depth, active)) = queue.pop_front() {
+        if seen >= MAX_FIND_NODES || Instant::now() > deadline {
+            break;
+        }
+        seen += 1;
+        let Ok((role, name)) = src.role_name(&obj) else {
+            continue;
+        };
+        // The application root has no SHOWING state; below it, what is not
+        // on show (another tab, a closed menu) is skipped with all it holds.
+        let states = if depth > 0 {
+            src.states(&obj).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if depth > 0 && !has_state(&states, state::SHOWING) {
+            continue;
+        }
+        if role == ROLE_DOCUMENT_WEB {
+            out.push(Found {
+                obj,
+                title: name,
+                active,
+            });
+            continue;
+        }
+        if depth >= MAX_DEPTH || NO_DOCUMENT_BELOW.contains(&role) {
+            continue;
+        }
+        let active = active || has_state(&states, state::ACTIVE);
+        for child in src.children(&obj).unwrap_or_default() {
+            if child.bus == app.bus {
+                queue.push_back((child, depth + 1, active));
+            }
+        }
+    }
+    out
+}
+
+struct PageWriter {
+    out: String,
+    line: String,
+    last: String,
+    chars: usize,
+    max: usize,
+    nodes: usize,
+    max_nodes: usize,
+    rows: usize,
+    deadline: Instant,
+    truncated: bool,
+}
+
+impl PageWriter {
+    /// Text inside the current line.
+    fn word(&mut self, text: &str) {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            return;
+        }
+        if !self.line.is_empty() && !self.line.ends_with(' ') {
+            self.line.push(' ');
+        }
+        self.line.push_str(&text);
+    }
+
+    /// The end of a table cell.
+    fn cell(&mut self) {
+        if !self.line.is_empty() && !self.line.ends_with("| ") {
+            self.line.push_str(" | ");
+        }
+    }
+
+    /// The end of a line. A line said twice in a row (a link and its picture's
+    /// label) is written once.
+    fn line_end(&mut self) {
+        let line = self.line.trim().trim_end_matches('|').trim_end().to_string();
+        self.line.clear();
+        if line.is_empty() || line == self.last {
+            return;
+        }
+        let n = line.chars().count() + 1;
+        if self.chars + n > self.max {
+            self.truncated = true;
+            return;
+        }
+        self.chars += n;
+        self.out.push_str(&line);
+        self.out.push('\n');
+        self.last = line;
+    }
+}
+
+fn page_node(src: &mut dyn Source, obj: &ObjRef, depth: usize, w: &mut PageWriter) {
+    if w.truncated || depth > 2 * MAX_DEPTH {
+        return;
+    }
+    if w.nodes >= w.max_nodes || Instant::now() > w.deadline {
+        w.truncated = true;
+        return;
+    }
+    w.nodes += 1;
+    let Ok((role, name)) = src.role_name(obj) else {
+        return;
+    };
+    match role {
+        // Never asked for its text, its children never walked.
+        ROLE_PASSWORD_TEXT => return,
+        ROLE_STATIC => return w.word(&name),
+        ROLE_IMAGE => {
+            if !name.trim().is_empty() {
+                w.word(&format!("[{}]", name.trim()));
+            }
+            return;
+        }
+        ROLE_SEPARATOR => return w.line_end(),
+        // A field: its label and what stands in it. Its options (a select's
+        // whole list) are not the page's text.
+        ROLE_ENTRY | ROLE_SPIN_BUTTON | ROLE_COMBO_BOX => {
+            let value = src.text(obj, MAX_FIELD_TEXT).unwrap_or_default();
+            let (name, value) = (name.trim(), value.trim());
+            match (name.is_empty(), value.is_empty()) {
+                (true, true) => {}
+                (false, true) => w.word(&format!("[{name}]")),
+                (true, false) => w.word(&format!("[{value}]")),
+                (false, false) => w.word(&format!("[{name}: {value}]")),
+            }
+            return;
+        }
+        ROLE_CHECK_BOX | ROLE_RADIO_BUTTON => {
+            let on = has_state(&src.states(obj).unwrap_or_default(), state::CHECKED);
+            return w.word(&format!("[{}] {}", if on { "x" } else { " " }, name.trim()));
+        }
+        _ => {}
+    }
+    let row = role == ROLE_TABLE_ROW;
+    // Inside a table row a block is not a new line: the row stays one line.
+    let block = row || (w.rows == 0 && BLOCKS.contains(&role));
+    if block {
+        w.line_end();
+    }
+    if row {
+        w.rows += 1;
+    }
+    let kids = src.children(obj).unwrap_or_default();
+    if kids.is_empty() {
+        // A button or link by its name; a toolkit that keeps a paragraph's
+        // text in the Text interface (WebKitGTK) by that.
+        if name.trim().is_empty() {
+            w.word(&src.text(obj, MAX_LEAF_TEXT).unwrap_or_default());
+        } else {
+            w.word(&name);
+        }
+    }
+    for kid in &kids {
+        if kid.bus == obj.bus {
+            page_node(src, kid, depth + 1, w);
+        }
+    }
+    if row {
+        w.rows -= 1;
+    }
+    if CELLS.contains(&role) {
+        w.cell();
+    }
+    if block {
+        w.line_end();
+    }
+}
+
+/// The text of the documents on show: the target's with one (`--private`),
+/// else every application's except `skip_pid` (this client's own). The
+/// document in the active window comes first; at most `max_chars` in all.
+pub fn read_pages(
+    src: &mut dyn Source,
+    target: Option<(TargetBinding, &dyn ProcessProbe)>,
+    skip_pid: Option<u32>,
+    max_chars: usize,
+) -> Result<Vec<PageText>, String> {
+    let mut found = Vec::new();
+    let until = Instant::now() + FIND_BUDGET_ALL;
+    for app in src.apps()? {
+        let pid = src.pid(&app.bus);
+        let wanted = match target {
+            Some((t, probe)) => pid == Some(t.pid) && probe.start_time(t.pid) == Some(t.start_time),
+            None => pid.is_none() || pid != skip_pid,
+        };
+        if wanted {
+            found.extend(find_documents(src, &app, until));
+        }
+    }
+    found.sort_by_key(|f| !f.active);
+    found.truncate(MAX_PAGES);
+    let deadline = Instant::now() + PAGE_BUDGET;
+    let (mut left, mut nodes) = (max_chars, MAX_PAGE_NODES);
+    let mut pages = Vec::new();
+    for f in found {
+        if left < 200 || nodes == 0 {
+            break;
+        }
+        let mut w = PageWriter {
+            out: String::new(),
+            line: String::new(),
+            last: String::new(),
+            chars: 0,
+            max: left,
+            nodes: 0,
+            max_nodes: nodes,
+            rows: 0,
+            deadline,
+            truncated: false,
+        };
+        page_node(src, &f.obj, 0, &mut w);
+        w.line_end();
+        left -= w.chars;
+        nodes -= w.nodes.min(nodes);
+        pages.push(PageText {
+            title: f.title,
+            url: src.doc_url(&f.obj).filter(|u| !u.is_empty()),
+            text: w.out,
+            truncated: w.truncated.then_some(true),
+        });
+    }
+    Ok(pages)
 }
 
 /// The listed object an element of the table refers to (same role, title,
@@ -901,5 +1199,141 @@ pub mod tests {
             ..Default::default()
         };
         assert!(info.secure(), "the numeric role wins over a translated name");
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::tests::{Alive, FakeBus, obj, showing};
+    use super::*;
+
+    const ROOT: &str = "/org/a11y/atspi/accessible/root";
+
+    /// Browser `:2.1` (pid 30): window (active) > [tool bar > entry "Address",
+    /// page "Rechnungen", a second page not on show]. The page: a heading, a
+    /// table of two rows (a cell's text in a block of its own), a paragraph
+    /// with a link, a password field, a name field, a check box.
+    /// Editor `:2.2` (pid 31): window > page "Notizen".
+    fn browser() -> FakeBus {
+        let mut b = FakeBus::default();
+        b.pids.insert(":2.1".into(), 30);
+        b.pids.insert(":2.2".into(), 31);
+        let o = |p: &str| obj(":2.1", p);
+        let none = [0, 0, 0, 0];
+        b.add(o(ROOT), "application", 75, "browser", none, vec![o("/w")], None);
+        b.add(o("/w"), "frame", 23, "Rechnungen - Browser", none, vec![o("/bar"), o("/doc"), o("/other")], None);
+        b.nodes.get_mut(&o("/w")).unwrap().0.states[0] |= 1 << state::ACTIVE;
+        b.add(o("/bar"), "tool bar", 63, "", none, vec![o("/bar/url")], None);
+        b.add(o("/bar/url"), "entry", 79, "Address", none, vec![], Some("https://shop.example/rechnungen"));
+        b.add(o("/other"), "document web", 95, "Hintergrund", none, vec![o("/other/t")], None);
+        b.nodes.get_mut(&o("/other")).unwrap().0.states = vec![0, 0];
+        b.add(o("/other/t"), "static", 116, "nicht zu sehen", none, vec![], None);
+        b.add(
+            o("/doc"),
+            "document web",
+            95,
+            "Rechnungen",
+            none,
+            vec![o("/h"), o("/t"), o("/p"), o("/pw"), o("/name"), o("/agb")],
+            None,
+        );
+        b.add(o("/h"), "heading", 83, "Meine Rechnungen", none, vec![o("/h/s")], None);
+        b.add(o("/h/s"), "static", 116, "Meine   Rechnungen", none, vec![], None);
+        b.add(o("/t"), "table", 55, "", none, vec![o("/r1"), o("/r2")], None);
+        for (row, nr, sum, state) in [("/r1", "R-1", "12,50 €", "offen"), ("/r2", "R-2", "7,00 €", "bezahlt")] {
+            let cell = |i: u8| o(&format!("{row}/c{i}"));
+            b.add(o(row), "table row", 90, "", none, vec![cell(1), cell(2), cell(3)], None);
+            for (i, text, boxed) in [(1, nr, false), (2, sum, true), (3, state, false)] {
+                let leaf = o(&format!("{row}/c{i}/s"));
+                let inner = o(&format!("{row}/c{i}/div"));
+                // The cell's own name repeats its text: only the leaves are written.
+                let kids = if boxed { vec![inner.clone()] } else { vec![leaf.clone()] };
+                b.add(cell(i), "table cell", 56, text, none, kids, None);
+                if boxed {
+                    b.add(inner, "section", 85, "", none, vec![leaf.clone()], None);
+                }
+                b.add(leaf, "static", 116, text, none, vec![], None);
+            }
+        }
+        b.add(o("/p"), "paragraph", 73, "", none, vec![o("/p/s"), o("/p/a")], None);
+        b.add(o("/p/s"), "static", 116, "Summe folgt.", none, vec![], None);
+        b.add(o("/p/a"), "link", 88, "Mehr", none, vec![], None);
+        b.add(o("/pw"), "password text", ROLE_PASSWORD_TEXT, "Passwort", none, vec![o("/pw/s")], Some("hunter2"));
+        b.add(o("/pw/s"), "static", 116, "hunter2", none, vec![], None);
+        b.add(o("/name"), "entry", 79, "Name", none, vec![], Some("Ada"));
+        b.add(o("/agb"), "check box", 7, "AGB", none, vec![], None);
+        b.nodes.get_mut(&o("/agb")).unwrap().0.states[0] |= 1 << state::CHECKED;
+        let e = |p: &str| obj(":2.2", p);
+        b.add(e(ROOT), "application", 75, "editor", none, vec![e("/w")], None);
+        b.add(e("/w"), "frame", 23, "Notizen", none, vec![e("/doc")], None);
+        b.add(e("/doc"), "document web", 95, "Notizen", none, vec![e("/doc/s")], None);
+        b.add(e("/doc/s"), "static", 116, "Milch kaufen", none, vec![], None);
+        assert_eq!(showing().len(), 2);
+        b
+    }
+
+    #[test]
+    fn a_page_is_read_whole_in_reading_order_and_never_its_password() {
+        let mut b = browser();
+        let pages = read_pages(&mut b, None, None, 40_000).unwrap();
+        // The page in the active window first; the one not on show is no page.
+        assert_eq!(
+            pages.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(),
+            ["Rechnungen", "Notizen"]
+        );
+        assert_eq!(
+            pages[0].text,
+            "Meine Rechnungen\nR-1 | 12,50 € | offen\nR-2 | 7,00 € | bezahlt\nSumme folgt. Mehr\n[Name: Ada] [x] AGB\n"
+        );
+        assert_eq!(pages[0].truncated, None);
+        assert_eq!(pages[1].text, "Milch kaufen\n");
+        // Neither the password field's text nor anything below it was asked for.
+        assert!(!b.text_reads.contains(&obj(":2.1", "/pw")));
+        assert!(!pages[0].text.contains("hunter2"));
+        // The browser's own address field is not part of a page.
+        assert!(!pages[0].text.contains("shop.example"));
+    }
+
+    #[test]
+    fn with_a_target_only_its_pages_and_this_client_is_skipped() {
+        let mut b = browser();
+        let alive = Alive(HashMap::from([(31, 7)]));
+        let target = TargetBinding { pid: 31, start_time: 7 };
+        let pages = read_pages(&mut b, Some((target, &alive)), None, 40_000).unwrap();
+        assert_eq!(pages.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(), ["Notizen"]);
+        // A target that is another process by now (the pid was reused) has no pages.
+        let reused = TargetBinding { pid: 31, start_time: 8 };
+        assert!(read_pages(&mut b, Some((reused, &alive)), None, 40_000).unwrap().is_empty());
+        let pages = read_pages(&mut b, None, Some(30), 40_000).unwrap();
+        assert_eq!(pages.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(), ["Notizen"]);
+    }
+
+    #[test]
+    fn a_page_longer_than_the_limit_says_so() {
+        let mut b = browser();
+        let pages = read_pages(&mut b, None, None, 250).unwrap();
+        assert_eq!(pages.len(), 1, "what is left after the first page is too little for a second");
+        let mut b = browser();
+        let pages = read_pages(&mut b, None, Some(31), 40).unwrap();
+        assert!(pages.is_empty(), "no room for any page");
+        let mut b = browser();
+        b.pids.remove(":2.2");
+        let pages = read_pages(&mut b, None, None, 220).unwrap();
+        assert_eq!(pages[0].truncated, None);
+        let mut w = PageWriter {
+            out: String::new(),
+            line: String::new(),
+            last: String::new(),
+            chars: 0,
+            max: 30,
+            nodes: 0,
+            max_nodes: 100,
+            rows: 0,
+            deadline: Instant::now() + PAGE_BUDGET,
+            truncated: false,
+        };
+        page_node(&mut b, &obj(":2.1", "/doc"), 0, &mut w);
+        assert!(w.truncated);
+        assert_eq!(w.out, "Meine Rechnungen\n");
     }
 }
