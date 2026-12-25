@@ -477,3 +477,62 @@ def test_a_client_with_room_for_a_picture_may_draw_more_strokes_with_the_mouse()
     room = system_prompt(platform="linux", app_client=True, pictures=True)
     assert "at most 6 strokes and 40 move points" in plain
     assert "at most 24 strokes and 120 move points" in room and "at most 6 strokes" not in room
+
+
+def test_guide_hands_a_request_to_act_over_only_to_a_client_that_can_offer_the_switch():
+    from freefall.brain.prompt import HANDOFF_MARK
+
+    plain = system_prompt(platform="linux", app_client=True, guide=True)
+    offer = system_prompt(platform="linux", app_client=True, guide=True, handoff=True)
+    assert HANDOFF_MARK not in plain and f'say "{HANDOFF_MARK}"' in offer
+    assert HANDOFF_MARK not in system_prompt(platform="linux", app_client=True, handoff=True)  # Drive acts itself
+
+
+def test_a_complete_model_call_is_recorded_for_whoever_counts(tmp_path, monkeypatch):
+    import json
+
+    from freefall import usage
+
+    path = tmp_path / "usage.jsonl"
+    monkeypatch.setenv("FREEFALL_USAGE_FILE", str(path))
+    usage.record("anthropic", "claude-opus-5-6", 3042, 2471)
+    usage.record("anthropic", "claude-opus-5-6", None, None)  # nothing known: nothing to count
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [(e["provider"], e["model"], e["input_tokens"], e["output_tokens"]) for e in lines] == [
+        ("anthropic", "claude-opus-5-6", 3042, 2471)
+    ]
+    assert path.stat().st_mode & 0o077 == 0
+
+
+def test_with_a_paint_program_a_picture_is_never_drawn_on_the_screen():
+    from freefall.brain.prompt import PICTURE_RULE
+
+    drive = system_prompt(platform="linux", app_client=True, draw=True, pictures=True, paint_app="https://jspaint.app")
+    assert 'open "https://jspaint.app"' in drive and "never draw it on the screen" in drive
+    assert PICTURE_RULE not in drive and "write clear before done" in drive
+    guide = system_prompt(
+        platform="linux", app_client=True, guide=True, draw=True, pictures=True, handoff=True, paint_app="https://jspaint.app"
+    )
+    assert PICTURE_RULE not in guide and "it is drawn in the paint program" in guide
+    assert PICTURE_RULE in system_prompt(platform="linux", app_client=True, draw=True, pictures=True)  # as before
+
+
+def test_quotes_inside_a_models_answer_do_not_end_it():
+    from freefall.commands import Command, LineParser, mend_quotes
+
+    line = 'answer "Auf der Schaltfläche steht "Press me", darunter "Pressed 0"."'
+    assert mend_quotes('answer "plain"') == 'answer "plain"'
+    assert mend_quotes('box 1 2 3 4 "a" keep') == 'box 1 2 3 4 "a" keep'
+    parser = LineParser(width=1280, height=800)
+    out = parser.feed(line + "\ndone \"Sagte \"ja\".\"\n")
+    assert [type(p) for p in out] == [Command, Command]
+    assert out[0].args["text"] == 'Auf der Schaltfläche steht "Press me", darunter "Pressed 0".'
+
+
+def test_a_sum_of_a_page_is_read_to_the_end_of_the_page():
+    from freefall.brain.prompt import READ_THROUGH
+
+    assert READ_THROUGH in system_prompt(platform="linux", app_client=True, draw=True, read_through=True)
+    assert READ_THROUGH not in system_prompt(platform="linux", app_client=True, draw=True)
+    guide = system_prompt(platform="linux", app_client=True, guide=True, handoff=True, read_through=True)
+    assert READ_THROUGH not in guide and "has to be scrolled to read it" in guide  # Guide cannot scroll: Drive does it

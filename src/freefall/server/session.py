@@ -1200,6 +1200,9 @@ class Session:
                 draw="draw" in self.capabilities and not self.local,
                 draw_visible="draw.visible" in self.capabilities and not self.local,
                 pictures=cfg.pictures and "draw" in self.capabilities and not self.local,
+                handoff=cfg.handoff and not self.local,
+                paint_app="" if self.local else cfg.paint_app,
+                read_through=cfg.read_through and not self.local,
             ),
         )
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":

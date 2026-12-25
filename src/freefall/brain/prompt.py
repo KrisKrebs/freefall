@@ -136,6 +136,51 @@ def _platform_prompt(platform: str | None = None) -> str:
 
 SYSTEM_PROMPT = _platform_prompt()
 
+# "Add up the open amounts on this page": the screenshot is one screen of the
+# page. A model answers from it, or looks at the same screen again and again
+# (inspect shows nothing new), and the sum is of three rows out of twenty.
+READ_THROUGH = """- A screenshot is one screen of a page, not the page. When the answer depends on everything in a page, list or table (a sum, a count, all entries, the largest or the newest), read it to its end before you answer: note what this screen shows with note "..." (the values themselves, you only ever see the newest screenshot), scroll on by about three quarters of the visible height (scroll X Y 0 DY with the pointer over the list, or press pagedown), and go on like that until the end of the list is on the screen or a screenshot shows nothing new. If a screenshot comes back unchanged, the scroll did not reach the list: click an empty spot inside it first, or use press pagedown or press end. Never look at the same screen twice, and never inspect a region to read what a scroll would show. Then compute from every value you noted, name the values in the answer so the user can check them, and say so if a part could not be read."""
+GUIDE_HANDOFF_READ = " So is a question whose answer needs parts of a page that are not on the screen (a sum or a count of a list that goes on below): the page has to be scrolled to read it."
+
+# The user who says "draw a dragon" wants a picture they can keep, in a paint
+# program, not ink over their screen: with config `paint_app` a picture is
+# drawn there with the mouse, and the drawing lines on the screen are only
+# for showing something, and are gone when the task is done.
+GUIDE_HANDOFF_PAINT = " A request to draw or paint a picture is such a request: it is drawn in the paint program."
+
+
+def paint_rule(paint_app: str) -> str:
+    return (
+        "- When the user asks you to draw or paint something (a cat, a house, a character, a sketch), never draw it "
+        "on the screen with circle, line or stroke: draw it in a paint program with the mouse, as said below. Unless "
+        f'the user names another app, that is the one behind open "{paint_app}": if it is not on the screen yet, '
+        "open it, wait until it shows, and make its window as large as it goes. Read its tool box and palette from "
+        "the screenshot: pick a pen or brush and a colour by clicking them, and change the colour for the parts of "
+        "the picture. If the user wants the old picture gone, or the canvas is not empty and the user asked for a "
+        "new picture, clear it first with the app's own command (Image > Clear Image or New in the menu). If the "
+        "canvas is much smaller than the window, enlarge it by its bottom right handle or the image size command "
+        "before you draw. Then be an illustrator: draw the whole figure first so that it is complete whatever "
+        "happens (body, head and neck, every limb, wings and tail, as outlines that meet each other), each outline "
+        "one freehand stroke of 15 to 60 points that follows the shape. A stroke is drawn straight from point to "
+        "point, so a curve needs points 10 to 20 pixels apart: a head, a belly or the edge of a wing is round, "
+        "never a polygon of four or five corners. Only then the details that make it "
+        "recognisable: face, eyes, teeth, claws, scales or fur, pattern, the ground it stands on. A picture takes "
+        "several turns: after each one look at the canvas in the new screenshot, fix a stroke that went wrong with "
+        "undo (ctrl+z), and go on where the picture is incomplete. Never stop at a head or a part of the figure; "
+        'only when the whole picture is there, done "what you drew".\n'
+        "- Drawing lines on the screen (box, circle, arrow, line, stroke without the mouse) are only for showing "
+        "the user something while you explain or point. Do not end them with keep, and when you drew any in a task, "
+        "write clear before done so that nothing stays on the screen."
+    )
+
+
+# Guide never acts. Asked to do something, a model in Guide writes a tutorial
+# ("open Paint yourself, then ..."), which is not what was asked. A client
+# that can offer the switch to the acting mode (config `handoff`) gets this
+# one line instead and asks the user.
+HANDOFF_MARK = "@drive"
+GUIDE_HANDOFF = f"""- If the user asks you to do something on the computer for them (open an app, a file or a page, click, type, change something, or draw or write inside an app) and not to be shown how, you cannot in this mode, and steps to do it themselves are not what they asked for. Then reply with the single line say "{HANDOFF_MARK}" and nothing else: no answer, no drawing. The app then offers the user the mode in which you act and gives you the request again."""
+
 # What DRAW_IN_APP says about the stroke limits, and the same with room for a
 # picture (commands.PICTURE_STROKES_PER_TURN, PICTURE_STROKE_POINTS).
 _STROKE_LIMITS = f"at most {MAX_STROKES_PER_TURN} strokes and {MAX_STROKE_POINTS} move points in one stroke"
@@ -146,7 +191,7 @@ _PICTURE_STROKE_LIMITS = (
 # A picture the user asks for ("draw a cat"), on a client with room for one
 # (config `pictures`). Without this rule a model marks up the screen as it
 # does for a how-to: three shapes and a label.
-PICTURE_RULE = """- A picture is different. When the user asks you to draw something for its own sake (a cat, a house, a character, a sketch of an idea), be an illustrator, not a teacher: draw it large in the emptiest part of the screen, out of stroke paths that follow the outlines (10 to 40 points each), with circle, ellipse and line where they fit. Give it what makes it recognisable: the face, eyes, ears, limbs, tail, pattern, the ground it stands on. Use a few fitting colours (color=) and line widths (width=3 to 8), and end every line with keep so the picture stays. A good picture takes 20 to 45 lines; plan it so that the parts meet and nothing overlaps by accident."""
+PICTURE_RULE = """- A picture is different. When the user asks you to draw something for its own sake (a cat, a house, a character, a sketch of an idea), be an illustrator, not a teacher: draw it large in the emptiest part of the screen, out of stroke paths that follow the outlines (10 to 40 points each), with circle, ellipse and line where they fit. Draw the whole figure first, so that it is complete whatever happens: the body, the head and neck, every limb, wings and tail, as outlines that meet each other. Only then the details that make it recognisable: face, eyes, teeth, claws, scales or fur, pattern, shading lines, and the ground it stands on. Use a few fitting colours (color=) and line widths (width=3 to 8), and end every line with keep so the picture stays. A good picture takes 25 to 45 lines, a detailed one 50 to 70; never stop at a head or a part of the figure."""
 _GUIDE_SHOW_LINE = """- Then show where on screen: point at the first thing to use, step badges in order for a sequence, and box, circle or arrow for anything else the answer mentions. At most 6 drawings, labels of 1-5 words."""
 _GUIDE_PICTURE = (
     PICTURE_RULE + " The limit of 6 drawings does not apply to it, and its answer is one short sentence naming what you drew."
@@ -299,6 +344,9 @@ def system_prompt(
     draw: bool = True,
     draw_visible: bool = False,
     pictures: bool = False,
+    handoff: bool = False,
+    paint_app: str = "",
+    read_through: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
@@ -332,12 +380,19 @@ def system_prompt(
         prompt = prompt.replace(_LINUX_SEARCH_LINE, _LINUX_OPEN_LINES).replace(
             "wait MS ", LINUX_OPEN_COMMAND_LINE + "wait MS ", 1
         )
+    if handoff and guide:
+        line = GUIDE_HANDOFF + (GUIDE_HANDOFF_PAINT if paint_app else "") + (GUIDE_HANDOFF_READ if read_through else "")
+        prompt = prompt.replace(_GUIDE_SHOW_LINE, line + "\n" + _GUIDE_SHOW_LINE)
     if pictures:
         prompt = prompt.replace(_STROKE_LIMITS, _PICTURE_STROKE_LIMITS)
-    if pictures and draw:
-        if guide:
+    if read_through and not guide:
+        prompt = prompt.replace(_DRAW_QUESTION_LINE, _DRAW_QUESTION_LINE + "\n" + READ_THROUGH)
+    if paint_app and not guide:
+        prompt = prompt.replace(_DRAW_QUESTION_LINE, _DRAW_QUESTION_LINE + "\n" + paint_rule(paint_app))
+    elif pictures and draw:
+        if guide and not (paint_app and handoff):  # with both, Drive draws it in the paint program
             prompt = prompt.replace(_GUIDE_SHOW_LINE, _GUIDE_SHOW_LINE + "\n" + _GUIDE_PICTURE)
-        else:
+        elif not guide:
             prompt = prompt.replace(_DRAW_ERASE_LINE, _DRAW_INK_LINES + "\n" + _DRAW_ERASE_LINE).replace(
                 _DRAW_QUESTION_LINE, _DRAW_QUESTION_LINE + "\n" + _DRIVE_PICTURE
             )

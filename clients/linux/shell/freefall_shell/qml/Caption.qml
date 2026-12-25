@@ -22,8 +22,13 @@ Item {
     readonly property real maxText: Math.min(parent.width * 0.5, 620)
 
     // The left edge stays where the pen landed: the capsule grows to the right.
-    x: Math.round((parent.width - (measure.contentWidth + 2 * padH)) / 2)
-    y: Math.round(Math.max(72, parent.height * 0.2))
+    // Where: next to the spot Freefall last worked on or pointed at (below
+    // it, or above when there is no room), else at the top in the middle.
+    readonly property real full_w: measure.contentWidth + 2 * padH + 12 + dot
+    readonly property real full_h: measure.contentHeight + 2 * padV
+    readonly property bool placed: shell.captionX >= 0 && shell.captionY >= 0
+    x: Math.round(placed ? Math.max(16, Math.min(parent.width - full_w - 16, shell.captionX - 18)) : (parent.width - (measure.contentWidth + 2 * padH)) / 2)
+    y: Math.round(!placed ? Math.max(72, parent.height * 0.2) : shell.captionY + 30 + full_h > parent.height - 16 ? Math.max(16, shell.captionY - 30 - full_h) : shell.captionY + 30)
     width: capsule.width + 12 + dot
     height: capsule.height
     opacity: 0

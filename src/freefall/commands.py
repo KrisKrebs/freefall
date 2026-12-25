@@ -366,6 +366,22 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
     return Command(kind, args, line, index, source=raw if raw != line else None)
 
 
+_WHOLE_TEXT = re.compile(r'(\s*(?:answer|say|done)\s+)"(.*)"\s*$', re.IGNORECASE | re.DOTALL)
+
+
+def mend_quotes(line: str) -> str:
+    """A model's `answer "The button says "Press me"."`: quotes inside the
+    text, written as they are, end the text early for the grammar and the
+    line is refused (and written again the same way, turn after turn). In a
+    reply's line that is one quoted text and nothing else, from the first
+    quote to the last is the text. The grammar itself (parse_line) is as it
+    was: this is only how a model's reply is read."""
+    m = _WHOLE_TEXT.match(line)
+    if not m or '"' not in m.group(2).replace('\\"', ""):
+        return line
+    return m.group(1) + '"' + m.group(2).replace('\\"', '"').replace('"', '\\"') + '"'
+
+
 def parse_line(
     line: str, *, width: int | None = None, height: int | None = None, index: int = 0, elements=None
 ) -> Parsed | None:
@@ -722,6 +738,7 @@ class LineParser:
             if not rest or re.fullmatch(r"[A-Za-z0-9_-]+", rest) and rest.lower() not in VERBS:
                 return []
             line = rest
+        line = mend_quotes(line)
         if self.space == NORM1000:
             # Validate on the grid (0..1000 inclusive), then convert.
             p = parse_line(line, width=GRID + 1, height=GRID + 1, index=self.count, elements=self.elements)

@@ -180,6 +180,7 @@ pub struct Client<T: Transport> {
     pub session: Option<String>,
     seq: u32,
     frames: VecDeque<(u32, Mapping)>,
+    keep_frames: usize,
     guard: FrameGuard,
     tables: VecDeque<(String, Vec<AxElement>)>,
     last_table: Option<(Vec<AxElement>, [u32; 2])>,
@@ -230,6 +231,7 @@ impl<T: Transport> Client<T> {
             session: None,
             seq: 0,
             frames: VecDeque::new(),
+            keep_frames: KEEP_FRAMES,
             guard,
             tables: VecDeque::new(),
             last_table: None,
@@ -422,7 +424,7 @@ impl<T: Transport> Client<T> {
                 frame: size,
             },
         ));
-        while self.frames.len() > KEEP_FRAMES {
+        while self.frames.len() > self.keep_frames {
             self.frames.pop_front();
         }
         if let Some(target) = self.binding() {
@@ -792,6 +794,14 @@ impl<T: Transport> Client<T> {
     /// every command.
     pub fn set_user_monitor(&mut self, monitor: UserMonitor) {
         self.monitor = Some(monitor);
+    }
+
+    /// How many frames back a line may still be planned on. A long turn (a
+    /// picture drawn stroke by stroke in a paint program) runs lines planned
+    /// on a frame many frames back; past the limit such a line fails closed
+    /// with `no_frame_mapping`. Never below the default.
+    pub fn set_keep_frames(&mut self, frames: usize) {
+        self.keep_frames = frames.max(KEEP_FRAMES);
     }
 
     /// Feed everything the user did since the last poll to the session.

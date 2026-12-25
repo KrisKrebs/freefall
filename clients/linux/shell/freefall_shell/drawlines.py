@@ -40,7 +40,7 @@ FADE_S = 6.0
 TEXT_FADE_S = 10.0
 FADE_OUT_S = 0.6
 DEFAULT_SPEED = 700.0  # ink pace in points per second
-MAX_SHAPES = 64
+MAX_SHAPES = 200
 
 _TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[^\s,]+')
 _HEX = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")

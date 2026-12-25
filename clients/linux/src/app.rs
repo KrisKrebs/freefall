@@ -62,6 +62,8 @@ pub struct AppArgs {
     pub drive_consent: bool,
     /// The shell draws shapes, cards and ink.
     pub draw: bool,
+    /// How many frames back a line may be planned on (long drawing turns); None: the default.
+    pub keep_frames: Option<usize>,
     /// The PipeWire source push to talk records from; None: the default.
     pub mic: Option<String>,
     /// The keys asked for as the push-to-talk shortcut (the desktop may bind
@@ -83,6 +85,7 @@ pub fn parse_args(args: &[String]) -> Result<AppArgs, String> {
         },
         drive_consent: false,
         draw: false,
+        keep_frames: None,
         mic: None,
         talk_key: None,
     };
@@ -95,6 +98,9 @@ pub fn parse_args(args: &[String]) -> Result<AppArgs, String> {
             "--private" => a.run.private = Some(value()?),
             "--drive-consent" => a.drive_consent = true,
             "--draw" => a.draw = true,
+            "--keep-frames" => {
+                a.keep_frames = Some(value()?.parse().map_err(|_| "--keep-frames takes a number of frames")?);
+            }
             "--mic" => {
                 let source = value()?;
                 if !valid_source(&source) {
@@ -265,6 +271,9 @@ fn run(a: &AppArgs) -> Result<(), String> {
     let mut c = Client::new(cfg, transport, backends);
     if let Some(monitor) = monitor {
         c.set_user_monitor(user_monitor(monitor));
+    }
+    if let Some(frames) = a.keep_frames {
+        c.set_keep_frames(frames);
     }
     let created = c.start(Duration::from_secs(5))?;
     let mut recipients = disclosure::recipients(&created, &disclosure::env_base_url);

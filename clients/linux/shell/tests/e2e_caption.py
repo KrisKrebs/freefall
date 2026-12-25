@@ -15,6 +15,8 @@ out = Path(sys.argv[1])
 app, shell, bar, overlay = build(sys.argv[:1])
 bar.show()
 shell.set(connected=True, status="Listening")
+if len(sys.argv) > 5:  # where Freefall last worked: the words are written next to it
+    shell._anchor = (float(sys.argv[4]), float(sys.argv[5]))
 shell.say(sys.argv[3] if len(sys.argv) > 3 else "say", sys.argv[2])
 shots = []
 

@@ -211,6 +211,17 @@ class Config:
     # about 45 drawings that stay, and the prompt's picture rule (prompt.py).
     # Off: drawings mark up the screen, a few at a time.
     pictures: bool = False
+    # The client can offer the user a switch to the mode that acts: in Guide,
+    # asked to do something (open an app, draw in it), the model says so with
+    # one line instead of writing a tutorial (prompt.GUIDE_HANDOFF).
+    handoff: bool = False
+    # Where a picture the user asks for is drawn: a paint program, opened with
+    # `open "<this>"` (a page or an app name) and drawn in with the mouse.
+    # Empty: on the screen, as the drawing lines do (prompt.PICTURE_RULE).
+    paint_app: str = ""
+    # A sum, a count or "all entries" of a page is read to its end, screen by
+    # screen, before it is answered (prompt.READ_THROUGH).
+    read_through: bool = False
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
 

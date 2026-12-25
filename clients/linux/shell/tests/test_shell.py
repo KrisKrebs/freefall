@@ -3,6 +3,7 @@
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()  # the tests never touch the user's settings
@@ -10,6 +11,7 @@ os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()  # the tests never touch the 
 from PyQt6.QtGui import QColor, QImage, QPainter  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
+from freefall_shell import credit  # noqa: E402
 from freefall_shell import drawlines as dl  # noqa: E402
 from freefall_shell.app import Shell  # noqa: E402
 from freefall_shell.painter import paint  # noqa: E402
@@ -225,6 +227,126 @@ class CaptionText(unittest.TestCase):
 
         self.assertEqual(caption_text("## Steps\n1. Open **Files**\n- press `Ctrl+L`\n\n  Done."), "Steps Open Files press Ctrl+L Done.")
         self.assertEqual(caption_text("  Yes, I can hear you  "), "Yes, I can hear you")
+
+
+class Handoff(unittest.TestCase):
+    def probe(self):
+        modes = []
+
+        class Probe(Recorder):
+            def set_mode(self, mode, parent=None):
+                modes.append(mode)
+
+        s = Probe()
+        s.values["mode"] = "guide"
+        return s, modes
+
+    def test_asked_to_act_in_guide_the_bar_offers_drive_and_gives_the_request_again(self):
+        s, modes = self.probe()
+        s.submit("open the paint program and draw a house")
+        s.say("say", "@drive")
+        self.assertEqual(s.question["kind"], "handoff")
+        self.assertNotIn("@drive", [e["text"] for e in s.entries])  # the mark itself is never shown
+        s.answer(True)
+        self.assertTrue(s.drive_ok)
+        self.assertEqual((modes, s._resume), (["drive"], "open the paint program and draw a house"))
+
+    def test_a_no_changes_nothing(self):
+        s, modes = self.probe()
+        s.submit("open the files app")
+        s.say("answer", "@drive")
+        s.answer(False)
+        self.assertEqual((s.drive_ok, s._resume, modes), (False, "", []))
+
+
+class LongDrawing(unittest.TestCase):
+    def test_a_line_planned_on_a_frame_long_gone_is_still_drawn(self):
+        s = Recorder()
+        for seq in range(1, 400):  # the frame the picture was planned on is seq 1, long gone
+            s.on_event({"ev": "frame", "seq": seq, "region": [0, 0, 1920, 1080], "size": [1920, 1080]})
+        s.on_command({"line": "stroke 10 10 50 50 90 10 keep", "frame_seq": 1})
+        self.assertEqual(len(s.board.shapes), 1)
+
+
+class Credit(unittest.TestCase):
+    def shell(self):
+        providers = []
+
+        class Probe(Recorder):
+            def set_provider(self, provider):
+                providers.append(provider)
+                self.values["provider"] = provider
+
+        s = Probe()
+        s.values.update(provider="anthropic:claude-opus-5-6", credit_auto=False)
+        s.ledger = credit.Ledger(Path(tempfile.mkdtemp()) / "credit.json", 200.0, 1)
+        s.ledger.roll()
+        return s, providers
+
+    def test_the_tokens_of_a_call_are_counted_in_dollars(self):
+        s, _ = self.shell()
+        s.usage_file = s.ledger.path.with_name("usage.jsonl")
+        s.usage_file.write_text(
+            '{"provider": "anthropic", "model": "claude-opus-5-6", "input_tokens": 1000000, "output_tokens": 500000}\n'
+            '{"provider": "openai", "model": "gpt", "input_tokens": 9000000, "output_tokens": 9000000}\n'
+        )
+        s.count_usage()
+        s.count_usage()  # each call once
+        self.assertEqual((s.ledger.spent, s.creditLeft, s.source), (14.0, "186 $", "credit"))
+        self.assertEqual(credit.Ledger(s.ledger.path, 200.0, 1).spent, 14.0)  # kept over a restart
+        self.assertAlmostEqual(credit.cost("claude-haiku-5-5", 1_000_000, 1_000_000), 0.60)
+        self.assertAlmostEqual(credit.cost("claude-sonnet-9", 1_000_000, 0), 2.0)  # its family's price
+
+    def test_with_nothing_left_the_next_request_goes_to_the_subscription(self):
+        s, providers = self.shell()
+        s.setCreditLeft("0,00")
+        s.submit("open the files app")
+        self.assertEqual((providers, s._retry, s.sent), (["chatgpt:gpt-6.2-sol"], "open the files app", []))
+        self.assertTrue(s.values["credit_auto"])
+        self.assertEqual((s.source, s.creditLeft), ("plan", "Plan"))
+
+    def test_the_api_saying_so_counts_too_and_the_request_runs_again(self):
+        s, providers = self.shell()
+        s.submit("draw a house")
+        s.say("error", "Model call failed (anthropic:claude-opus-5-6): HTTP 400 from api.anthropic.com: "
+              "Your credit balance is too low to access the Anthropic API.")
+        self.assertEqual((providers, s._retry, s.ledger.left), (["chatgpt:gpt-6.2-sol"], "draw a house", 0.0))
+
+    def test_a_new_period_brings_the_key_back_only_if_the_shell_left_it_itself(self):
+        s, providers = self.shell()
+        s.setCreditLeft("0")
+        s.submit("one")
+        s.ledger.period = "2026-01-01"  # the credit arrived since
+        s.submit("two")
+        self.assertEqual((providers[-1], s._retry, s.ledger.left), ("anthropic:claude-opus-5-6", "two", 200.0))
+        s.setSource("plan")  # the user's own choice
+        s.ledger.period = "2026-02-01"
+        s.submit("three")
+        self.assertEqual((providers[-1], s.sent[-1]), ("chatgpt:gpt-6.2-sol", {"op": "text", "text": "three"}))
+
+    def test_the_periods(self):
+        from datetime import date
+
+        self.assertEqual(credit.period_start(date(2026, 12, 25), 1), date(2026, 12, 1))
+        self.assertEqual(credit.period_start(date(2026, 1, 3), 14), date(2025, 12, 14))
+        self.assertEqual(credit.next_period(date(2026, 12, 25), 14), date(2027, 1, 14))
+
+
+class CaptionPlace(unittest.TestCase):
+    def test_words_are_written_next_to_where_freefall_last_worked(self):
+        s = Recorder()
+        s.on_event({"ev": "frame", "seq": 4, "region": [0, 0, 2560, 1440], "size": [1280, 720], "display": 1})
+        s.submit("press the button")
+        s.say("say", "On it.")
+        self.assertEqual((s.captionX, s.captionY), (-1.0, -1.0))  # nothing pointed at yet: top centre
+        s.on_event(brain("computer.commands", cmds=[{"cmd_id": "c_1", "line": "click 300 200", "frame_seq": 4}]))
+        s.say("say", "Pressed it.")
+        self.assertEqual((s.captionX, s.captionY), (600.0, 400.0))
+        s.on_event(brain("computer.commands", cmds=[{"cmd_id": "c_2", "line": 'box 100 100 50 20 "here"', "frame_seq": 4}]))
+        s.say("answer", "This is the field.")
+        self.assertEqual((s.captionX, s.captionY), (250.0, 240.0))  # under the box
+        s.submit("and now?")
+        self.assertIsNone(s._anchor)  # a new request: nothing pointed at yet
 
 
 if __name__ == "__main__":

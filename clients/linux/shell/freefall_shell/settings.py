@@ -16,8 +16,24 @@ from pathlib import Path
 
 MODES = ("dry-run", "guide", "background", "drive")
 DEFAULTS = {
-    "max_tokens": 4000,
-    "mode": "dry-run",
+    "max_tokens": 10000,
+    "max_seconds": 480,
+    "max_turns": 24,  # a picture in a paint program is many looks at the canvas
+    # Freefall acts: Drive is where it starts. It asks before the first run
+    # (the real pointer and keyboard), and the yes is remembered.
+    "mode": "drive",
+    "drive_ok": False,
+    # The Anthropic key spends a monthly credit; when it is used up the shell
+    # goes on with the ChatGPT subscription (credit.py).
+    "credit_budget": 200.0,  # dollars per billing period; 0: nothing is counted
+    "credit_day": 1,  # the day of the month on which the credit arrives
+    "credit_provider": "anthropic:claude-opus-5-6",  # the model on the key
+    "plan_provider": "chatgpt:gpt-6.2-sol",  # the model on the subscription
+    "credit_auto": False,  # the shell switched to the subscription itself: back when the credit is new
+    # Where a picture the user asks for is drawn (with the mouse, in Drive):
+    # a page or an app name for `open`. Empty: on the screen.
+    "paint_app": "https://jspaint.app",
+    "runs_dir": "",  # a folder for the brain's run records; empty: none are written
     "private": "",  # the app Background mode acts on
     "provider": "",  # empty: what the brain's own config says
     "providers": [],  # the models offered in the menu
@@ -115,7 +131,21 @@ def brain_env(values: dict) -> dict[str, str]:
     """Settings the brain reads from its environment. A picture the user asks
     for is a long reply of draw lines; the brain's own limit is for a few
     clicks (room a reply does not use costs nothing)."""
-    env = {"FREEFALL_PICTURES": "1"}  # this client draws: a picture may be asked for
+    # This client draws (a picture may be asked for) and can offer the switch
+    # from Guide to Drive when the user asks it to do something.
+    # The brain writes the tokens of each model call to the usage file (credit.py counts them).
+    env = {
+        "FREEFALL_PICTURES": "1",
+        "FREEFALL_HANDOFF": "1",
+        "FREEFALL_READ_THROUGH": "1",  # a sum of a page is read to the page's end first
+        "FREEFALL_USAGE_FILE": str(config_dir() / "usage.jsonl"),
+    }
+    if values.get("paint_app"):
+        env["FREEFALL_PAINT_APP"] = str(values["paint_app"])
+    if values.get("max_seconds"):  # a picture drawn with the mouse takes minutes
+        env["FREEFALL_MAX_SECONDS"] = str(int(values["max_seconds"]))
+    if values.get("max_turns"):
+        env["FREEFALL_MAX_TURNS"] = str(int(values["max_turns"]))
     if values.get("max_tokens"):
         env["FREEFALL_MAX_TOKENS"] = str(int(values["max_tokens"]))
     return env
@@ -129,6 +159,8 @@ def brain_args(values: dict, port: int) -> list[str]:
         args += ["--stt", values["stt"]]
     if values.get("stt_language") not in ("", "auto", None):
         args += ["--stt-language", values["stt_language"]]
+    if values.get("runs_dir"):  # one JSONL file per session: what the model wrote, what ran, the tokens
+        args += ["--runs-dir", str(values["runs_dir"])]
     return args
 
 
@@ -145,6 +177,8 @@ def client_args(values: dict, brain_url: str, drive_consent: bool, draw: bool) -
         args += ["--private", values["private"]]
     if draw:
         args.append("--draw")
+    if mode == "drive":  # a picture drawn in a paint program is one long turn after the other
+        args += ["--keep-frames", "2048"]
     if values.get("mic"):
         args += ["--mic", values["mic"]]
     if values.get("talk_key"):

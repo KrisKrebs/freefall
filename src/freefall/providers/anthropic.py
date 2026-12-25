@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import AsyncIterator, Sequence
 
+from .. import usage as usage_log
 from ._http import sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
@@ -80,40 +81,51 @@ class AnthropicProvider:
         self.timing = StreamTiming()
         headers = {"x-api-key": self._key, "anthropic-version": API_VERSION, "content-type": "application/json"}
         payload = build_payload(self.model, messages, images, max_tokens)
-        async for ev in sse_json(
-            f"{self.base_url}/messages",
-            headers=headers,
-            payload=payload,
-            timing=self.timing,
-            base_url=self.base_url,
-            model_spec=self.name,
-            last=lambda ev: ev.get("type") == "message_stop",
-        ):
-            kind = ev.get("type")
-            if kind == "content_block_delta":
-                delta = ev.get("delta")
-                if not isinstance(delta, dict):
-                    raise ProviderError("Anthropic sent an invalid content block delta")
-                if delta.get("type") != "text_delta":
-                    continue
-                text = delta.get("text")
-                if not isinstance(text, str):
-                    raise ProviderError("Anthropic sent an invalid content block delta")
-                if text:
-                    self.timing.mark_token()
-                    yield text
-            elif kind == "message_start":
-                usage = ev.get("message", {}).get("usage", {})
-                self.timing.input_tokens = usage.get("input_tokens")
-            elif kind == "message_delta":
-                self.timing.output_tokens = ev.get("usage", {}).get("output_tokens")
-                if (ev.get("delta") or {}).get("stop_reason") == "max_tokens":
-                    self.timing.truncated = True
-            elif kind == "error":
-                raise ProviderError(f"Anthropic error: {ev.get('error', {}).get('type', 'unknown')}")
-            elif kind == "message_stop":
-                self.timing.mark_done()
-                return
+        counted, written = False, 0
+        try:
+            async for ev in sse_json(
+                f"{self.base_url}/messages",
+                headers=headers,
+                payload=payload,
+                timing=self.timing,
+                base_url=self.base_url,
+                model_spec=self.name,
+                last=lambda ev: ev.get("type") == "message_stop",
+            ):
+                kind = ev.get("type")
+                if kind == "content_block_delta":
+                    delta = ev.get("delta")
+                    if not isinstance(delta, dict):
+                        raise ProviderError("Anthropic sent an invalid content block delta")
+                    if delta.get("type") != "text_delta":
+                        continue
+                    text = delta.get("text")
+                    if not isinstance(text, str):
+                        raise ProviderError("Anthropic sent an invalid content block delta")
+                    if text:
+                        self.timing.mark_token()
+                        written += len(text)
+                        yield text
+                elif kind == "message_start":
+                    usage = ev.get("message", {}).get("usage", {})
+                    self.timing.input_tokens = usage.get("input_tokens")
+                elif kind == "message_delta":
+                    self.timing.output_tokens = ev.get("usage", {}).get("output_tokens")
+                    if (ev.get("delta") or {}).get("stop_reason") == "max_tokens":
+                        self.timing.truncated = True
+                elif kind == "error":
+                    raise ProviderError(f"Anthropic error: {ev.get('error', {}).get('type', 'unknown')}")
+                elif kind == "message_stop":
+                    self.timing.mark_done()
+                    counted = True
+                    usage_log.record("anthropic", self.model, self.timing.input_tokens, self.timing.output_tokens)
+                    return
+        finally:
+            if not counted and self.timing.input_tokens:
+                # The reader stopped the reply (a stop, the line limit of a
+                # turn): what was written is billed all the same, and its
+                # count never came. About 3 characters a token.
+                usage_log.record("anthropic", self.model, self.timing.input_tokens, self.timing.output_tokens or written // 3)
         raise ProviderError("Anthropic stream ended before message_stop")
 
 

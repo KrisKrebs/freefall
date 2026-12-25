@@ -15,6 +15,9 @@ out = Path(sys.argv[1])
 app, shell, bar, overlay = build(sys.argv[:1])
 bar.show()
 content = bar.contentItem().childItems()[0]
+shell.values["provider"] = "anthropic:claude-opus-5-6"  # the key: its credit is shown
+shell.ledger.roll()
+shell.ledger.set_left(187.4)
 steps = [
     ("off", lambda: shell.set(connected=False, status="Connecting")),
     ("idle", lambda: shell.set(connected=True, status="Listening")),
@@ -22,6 +25,8 @@ steps = [
     ("talking", lambda: shell.set(active=False, talking=True, level=0.6)),
     ("panel", lambda: (shell.set(talking=False, status="Listening"), content.setProperty("open", True))),
     ("history", lambda: (shell.say("you", "Zeichne einen Drachen"), shell.say("say", "Ein grüner Drache."), shell.toggle())),
+    ("gear", lambda: (shell.toggle(), content.setProperty("gear", True))),
+    ("plan", lambda: (shell.values.update(provider="chatgpt:gpt-6.2-sol"), shell.changed.emit())),
 ]
 sizes = {}
 

@@ -325,6 +325,10 @@ class BrainConfig:
     # The user may ask for a picture on the screen: the prompt's picture rule
     # and a drawing budget that fits one (draw.PICTURE_BUDGET).
     pictures: bool = False
+    # Guide may hand a request to do something over to the client (prompt.GUIDE_HANDOFF).
+    handoff: bool = False
+    paint_app: str = ""  # where a picture is drawn (prompt.paint_rule); empty: on the screen
+    read_through: bool = False  # a page is read to its end before a sum of it is answered
     # The Freefall app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
     # The client said it opens apps by name (capability `open`): the Linux
@@ -2564,6 +2568,9 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
             pictures=self.cfg.pictures,
+            handoff=self.cfg.handoff,
+            paint_app=self.cfg.paint_app,
+            read_through=self.cfg.read_through,
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(

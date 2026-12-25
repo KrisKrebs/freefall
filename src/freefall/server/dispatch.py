@@ -286,6 +286,8 @@ class WireSink(Executor):
         # last await before a line is posted.
         self.stopping = lambda: False
         self.releasing = lambda: False
+        # The turn itself has drawn strokes with the mouse (SessionBrain sets it).
+        self.drawing = lambda: False
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -305,7 +307,11 @@ class WireSink(Executor):
                 s.last_scroll = (s.clock.now(), cmd.args["dx"], cmd.args["dy"])
             return res
         s.validate_mode(s.mode)
-        if stale(cmd, frame, s.ring.newest(), s.clock.now()):
+        # A picture's strokes meet: where the next one starts, the screen has
+        # changed since the turn's frame, by the strokes this turn drew. That
+        # is no stale target, and ending the turn there costs a turn a stroke.
+        own_stroke = cmd.verb in ("move", "drag") and self.drawing()
+        if not own_stroke and stale(cmd, frame, s.ring.newest(), s.clock.now()):
             return ExecResult(cmd, error="stale_target")
         if cmd.verb == "inspect":
             await s.emit("ink.draw", shape="rect", params=cmd.args, color="#4285ff", ttl_ms=1200)
@@ -514,6 +520,7 @@ class SessionBrain(Brain):
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
+            self.executor.drawing = lambda: self.cfg.pictures and self._turn_strokes > 0
 
     def _may_have_sent(self, cmd, error):
         """A line the Windows app refused for another window in front, after

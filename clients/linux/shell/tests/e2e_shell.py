@@ -26,6 +26,8 @@ state = {"sent": False, "was_active": False, "drawn": False, "done_at": None}
 def step():
     now = time.monotonic() - t0
     if shell.question:
+        if shell.question.get("kind") == "handoff":  # the request runs again, in Drive
+            state.update(was_active=False, done_at=None, handoff=True)
         shell.answer(True)
     if shell.connected and not state["sent"] and not shell.question:
         state["sent"] = True
@@ -35,7 +37,7 @@ def step():
         state["drawn"] = True
         shell.repaint()
         QTimer.singleShot(400, lambda: overlay.grabWindow().save(str(out / "overlay.png")))
-    finished = state["sent"] and state["was_active"] and not shell.active
+    finished = state["sent"] and state["was_active"] and not shell.active and not shell._resume and shell.connected
     if finished and state["done_at"] is None:
         state["done_at"] = now
     if (state["done_at"] is not None and now > state["done_at"] + 3.0) or now > limit or shell.status in ("Not running", "Läuft nicht"):
@@ -45,7 +47,7 @@ def step():
         print(json.dumps({
             "seconds": round(now, 1), "status": shell.status, "connected": shell.connected,
             "talk_keys": shell.talkKeys, "shapes": len(shell.board.shapes), "drew": state["drawn"],
-            "overlay_visible": overlay.isVisible(), "bar": [bar.width(), bar.height()],
+            "overlay_visible": overlay.isVisible(), "handoff": state.get("handoff", False), "mode": shell.mode, "bar": [bar.width(), bar.height()],
             "entries": shell.entries,
         }, ensure_ascii=False, indent=1))
         app.quit()

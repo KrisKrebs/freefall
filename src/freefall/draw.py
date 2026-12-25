@@ -548,8 +548,8 @@ def text_of(cmd) -> str:
 
 # ------------------------------------------------------------------ limits
 # The budget when the user may ask for a picture (config `pictures`): a
-# picture is 20 to 45 lines that stay, far more than marking up a screen.
-PICTURE_BUDGET = {"per_turn": 48, "per_window": 96, "max_kept": 64}
+# picture is 25 to 70 lines that stay, far more than marking up a screen.
+PICTURE_BUDGET = {"per_turn": 90, "per_window": 180, "max_kept": 140}
 
 
 @dataclass

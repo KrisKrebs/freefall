@@ -9,6 +9,7 @@ import QtQuick.Layouts
 Item {
     id: root
     property bool open: false
+    property bool gear: false  // the settings row: who pays, and what is left
     readonly property bool asking: shell.question.kind !== undefined
     readonly property bool panelShown: open || asking || shell.expanded
     readonly property bool busy: shell.active || shell.talking
@@ -73,6 +74,13 @@ Item {
                 font.pixelSize: 12
                 font.weight: Font.DemiBold
                 text: shell.title.length && !shell.talking ? shell.title : shell.status
+            }
+            Text {  // what is left of the key's credit, or that the subscription pays
+                visible: text.length > 0
+                anchors.verticalCenter: parent.verticalCenter
+                color: shell.source === "plan" ? "#5b6676" : "#2d6a3e"
+                font.pixelSize: 11
+                text: shell.creditLeft
             }
             Rectangle {
                 id: stop
@@ -180,6 +188,67 @@ Item {
             }
 
             RowLayout {
+                visible: root.gear
+                Layout.fillWidth: true
+                spacing: 6
+
+                Chip {
+                    radius: 15
+                    strong: shell.source === "credit"
+                    tint: shell.source === "credit" ? "#cc30a14e" : "#2affffff"
+                    text: shell.t("Anthropic key")
+                    onClicked: shell.setSource("credit")
+                }
+                Chip {
+                    radius: 15
+                    strong: shell.source === "plan"
+                    tint: shell.source === "plan" ? "#cc4285ff" : "#2affffff"
+                    text: shell.t("ChatGPT plan")
+                    onClicked: shell.setSource("plan")
+                }
+                Text {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    color: "#c8c8d0"
+                    font.pixelSize: 12
+                    text: shell.creditDetail
+                }
+                Rectangle {  // set the count to what the Console shows
+                    visible: shell.creditDetail.length > 0
+                    width: 74
+                    height: 26
+                    radius: 13
+                    color: "#1affffff"
+                    border.color: left.activeFocus ? root.accent : "#26ffffff"
+                    border.width: 1
+
+                    TextInput {
+                        id: left
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        verticalAlignment: TextInput.AlignVCenter
+                        clip: true
+                        color: "white"
+                        font.pixelSize: 12
+                        onAccepted: {
+                            shell.setCreditLeft(text)
+                            text = ""
+                            input.forceActiveFocus()
+                        }
+                    }
+                    Text {
+                        anchors.fill: left
+                        verticalAlignment: Text.AlignVCenter
+                        visible: left.text.length === 0
+                        color: "#80ffffff"
+                        font.pixelSize: 12
+                        text: shell.t("left") + " $"
+                    }
+                }
+            }
+
+            RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
 
@@ -248,6 +317,44 @@ Item {
                     radius: 15
                     text: shell.expanded ? "^" : "v"
                     onClicked: shell.toggle()
+                }
+                Rectangle {  // the gear: the key or the subscription, and the credit
+                    id: gearChip
+                    implicitWidth: 30
+                    implicitHeight: 30
+                    radius: 15
+                    color: root.gear ? "#664285ff" : gearArea.containsMouse ? "#40ffffff" : "#2affffff"
+
+                    Canvas {
+                        anchors.centerIn: parent
+                        width: 18
+                        height: 18
+                        onPaint: {
+                            var c = getContext("2d")
+                            c.reset()
+                            c.translate(9, 9)
+                            c.fillStyle = "white"
+                            for (var i = 0; i < 8; i++) {  // the teeth
+                                c.save()
+                                c.rotate(i * Math.PI / 4)
+                                c.fillRect(-1.7, -8.2, 3.4, 3.4)
+                                c.restore()
+                            }
+                            c.beginPath()
+                            c.arc(0, 0, 5.8, 0, 2 * Math.PI)
+                            c.fill()
+                            c.globalCompositeOperation = "destination-out"
+                            c.beginPath()
+                            c.arc(0, 0, 2.5, 0, 2 * Math.PI)
+                            c.fill()
+                        }
+                    }
+                    MouseArea {
+                        id: gearArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: root.gear = !root.gear
+                    }
                 }
             }
         }
