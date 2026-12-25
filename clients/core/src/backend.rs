@@ -91,10 +91,27 @@ pub trait Input {
     }
 }
 
+/// What an `open "name"` opened. `kind` is the protocol's `observed.open`:
+/// app, folder, url or draft.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub kind: &'static str,
+    /// The app's own name, when an app was started.
+    pub app: Option<String>,
+}
+
+/// Starts an app, opens a folder or hands a link to the desktop, by name.
+/// It posts no input events. A name nothing answers to is `open_not_found`.
+pub trait Launcher {
+    fn open(&self, target: &str) -> Result<Opened, String>;
+}
+
 /// Every OS seam a client needs, boxed so the session is OS-neutral.
 pub struct Backends {
     pub capture: Box<dyn Capture>,
     pub ax: Box<dyn Accessibility>,
     pub input: Box<dyn Input>,
     pub probe: Box<dyn ProcessProbe>,
+    /// None: this client cannot open apps (`open` is refused when acting).
+    pub launcher: Option<Box<dyn Launcher>>,
 }

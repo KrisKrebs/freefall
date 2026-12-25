@@ -33,6 +33,7 @@
 //! mapping, portal parsing) are pure and tested on any OS.
 
 pub mod app;
+pub mod launch;
 pub mod atspi;
 pub mod ax;
 pub mod display;
@@ -391,6 +392,7 @@ mod linux {
                         ax: ax_backend(atspi),
                         input,
                         probe: Box::new(ProcProbe),
+                        launcher: Some(Box::new(launch::DesktopLauncher)),
                     },
                     target,
                     monitor,
@@ -438,6 +440,7 @@ mod linux {
                         ax: ax_backend(atspi),
                         input,
                         probe: Box::new(ProcProbe),
+                        launcher: Some(Box::new(launch::DesktopLauncher)),
                     },
                     target,
                     monitor,

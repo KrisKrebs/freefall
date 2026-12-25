@@ -446,3 +446,17 @@ def test_an_opened_apps_name_never_changes_the_shared_app_or_the_excluded_apps(m
     opened = [r for r in results if r.command.verb == "open"]
     assert len(opened) == 1 and opened[0].error is None
     assert opened[0].opened_app == ("Other" if mode == "drive" else None)
+
+
+def test_a_linux_client_that_opens_apps_gets_open_instead_of_the_app_search():
+    plain = system_prompt(platform="linux", app_client=True)
+    opens = system_prompt(platform="linux", app_client=True, client_opens=True)
+    assert "Press win (the Super key) to open the app search" in plain and 'open "Name"' not in plain
+    assert "Press win (the Super key) to open the app search" not in opens
+    assert 'open "Name"               (start an app' in opens
+    # Only a client says so, never the brain's own runner, and Guide never acts.
+    assert system_prompt(platform="linux", client_opens=True) == system_prompt(platform="linux")
+    assert system_prompt(platform="linux", app_client=True, client_opens=True, guide=True) == system_prompt(
+        platform="linux", app_client=True, guide=True
+    )
+    assert system_prompt(platform="windows", app_client=True, client_opens=True) == system_prompt(platform="windows")

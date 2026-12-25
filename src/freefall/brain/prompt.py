@@ -37,11 +37,22 @@ _WINDOWS_SHORTCUTS = """- Press win to open Start, ctrl+l for the browser addres
 - Use ctrl+c and ctrl+v for the clipboard. press del removes the next character, press backspace the previous one.
 - In type "...", write each backslash of a path twice: type "C:\\\\Temp\\\\new.txt". A single \\n is a new line and \\t a tab.
 - Shift+Delete deletes files permanently and asks for confirmation. Never use destructive cmd or PowerShell commands."""
-_LINUX_SHORTCUTS = """- Press win (the Super key) to open the app search, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.
+_LINUX_SEARCH_LINE = """- Press win (the Super key) to open the app search, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps."""
+# A Linux client that starts apps from their menu entries (capability `open`).
+_LINUX_OPEN_LINES = """- To start an app or open a folder write open "Name" with the name the app menu shows (open "Firefox", open "LibreOffice Writer", open "Downloads"). Never use the app search (the Super key) for that. A started app needs a moment: look at the next screenshot before you act in it.
+- Use ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch to an app that is already open."""
+LINUX_OPEN_COMMAND_LINE = (
+    'open "https://example.com" (the page in the default browser)\n'
+    'open "Name"               (start an app or open a folder: open "Firefox")\n'
+)
+_LINUX_SHORTCUTS = (
+    _LINUX_SEARCH_LINE
+    + """
 - On this computer ctrl is the shortcut key. win (also called cmd) is the Super key: press it alone, never in a shortcut.
 - Use app menus by keyboard, never by clicking the menu bar: press the item's shortcut (ctrl+o, ctrl+s), or press alt to reach the menu bar, then the arrow keys and return.
 - Use ctrl+c and ctrl+v for the clipboard. press del removes the next character, press backspace the previous one.
 - Shift+Delete deletes files permanently in file managers. Never use destructive shell commands."""
+)
 
 _TEMPLATE = """You are Freefall, an agent that operates a {os_name} computer for the user by emitting short command lines. Each line is executed the moment you finish writing it, while you keep writing.
 
@@ -259,6 +270,7 @@ def system_prompt(
     platform: str | None = None,
     language: str = "",
     app_client: bool = False,
+    client_opens: bool = False,
     draw: bool = True,
     draw_visible: bool = False,
 ) -> str:
@@ -266,6 +278,8 @@ def system_prompt(
 
     app_client: the Freefall app executes the lines (it has `open "Name"`):
     on macOS the prompt lists it and stops suggesting Spotlight.
+    client_opens: the client said it opens apps (capability `open`): the
+    Linux prompt lists `open "Name"` and stops suggesting the app search.
 
     pointer: add the `point "..."` line. Its instruction carries no
     coordinates, so it reads the same in every space.
@@ -285,6 +299,10 @@ def system_prompt(
     if app_client and not guide and platform == "macos":
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
+        )
+    if app_client and client_opens and not guide and platform == "linux":
+        prompt = prompt.replace(_LINUX_SEARCH_LINE, _LINUX_OPEN_LINES).replace(
+            "wait MS ", LINUX_OPEN_COMMAND_LINE + "wait MS ", 1
         )
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")

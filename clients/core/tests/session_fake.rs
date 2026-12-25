@@ -905,6 +905,37 @@ fn open_is_planned_in_dry_run_and_never_leaves_the_target() {
 }
 
 #[test]
+fn open_goes_to_the_launcher_and_says_what_opened() {
+    use freefall_client_core::backend::{Launcher, Opened};
+    struct Apps;
+    impl Launcher for Apps {
+        fn open(&self, target: &str) -> Result<Opened, String> {
+            match target {
+                "Paint" => Ok(Opened { kind: "app", app: Some("KolourPaint".into()) }),
+                _ => Err("open_not_found".into()),
+            }
+        }
+    }
+    let open = |name: &str| json!([{"cmd_id": "c1", "line": format!("open \"{name}\""), "frame_seq": 1, "mode": "drive"}]);
+    let (client_end, brain_end) = mem_pair();
+    let (mut backends, h) = fakes::backends(None);
+    backends.launcher = Some(Box::new(Apps));
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.mode = Mode::Drive;
+    cfg.drive_consent = true;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    brain.expect("session.create");
+    let r = command(&mut brain, &mut c, open("Paint"));
+    assert_eq!(r[0]["observed"], json!({"via": "launcher", "open": "app", "opened_app": "KolourPaint"}));
+    let r = command(&mut brain, &mut c, open("Notepad"));
+    assert_eq!(r[0]["error"], json!("open_not_found"));
+    assert!(h.posted.borrow().is_empty());
+}
+
+#[test]
 fn client_state_never_names_another_app() {
     let (mut c, mut brain, _) = session(Mode::DryRun, true);
     let other = TargetBinding { pid: 7, start_time: 7 };

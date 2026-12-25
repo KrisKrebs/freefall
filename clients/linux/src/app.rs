@@ -248,6 +248,10 @@ fn run(a: &AppArgs) -> Result<(), String> {
     let mut cfg = runner::session_config(CLIENT_NAME, &a.run, &backends, target, None)?;
     cfg.confirm = ConfirmPolicy::Ask;
     cfg.drive_consent = a.run.mode == Mode::Drive && a.drive_consent;
+    if backends.launcher.is_some() {
+        // `open "Name"` starts an app from its menu entry (launch.rs).
+        cfg.capabilities.push("open".into());
+    }
     if a.draw {
         cfg.capabilities.push("draw".into());
         // The overlay is a window like any other: a full-screen frame shows
