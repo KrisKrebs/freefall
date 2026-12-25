@@ -30,6 +30,8 @@ from ..commands import (
     MAX_LABEL_CHARS,
     MAX_STROKE_POINTS,
     MAX_STROKES_PER_TURN,
+    PICTURE_STROKE_POINTS,
+    PICTURE_STROKES_PER_TURN,
     MUTATING,
     NORM1000,
     Command,
@@ -1231,13 +1233,21 @@ class Brain:
         if first:
             self.feedback.append(
                 f"{cmd.as_written} and the rest of that turn were skipped: {why}. One turn draws at most "
-                f"{MAX_STROKES_PER_TURN} strokes and {MAX_STROKE_POINTS} move points in one stroke; "
+                f"{self._max_strokes} strokes and {self._max_points} move points in one stroke; "
                 "look at the new screenshot and draw the rest now."
             )
             self.print(f"  SKIPPED {cmd.raw}: {why}")
             self._log("stroke_limit", line=cmd.raw, reason=why)
         self._finish_timing(timing)
         return True
+
+    @property
+    def _max_strokes(self) -> int:
+        return PICTURE_STROKES_PER_TURN if self.cfg.pictures else MAX_STROKES_PER_TURN
+
+    @property
+    def _max_points(self) -> int:
+        return PICTURE_STROKE_POINTS if self.cfg.pictures else MAX_STROKE_POINTS
 
     def _stroke_limit(self, cmd: Command) -> str | None:
         """Why a line may not run under this turn's drawing limits, or None.
@@ -1250,14 +1260,14 @@ class Brain:
                 return None
             return "an earlier line went past the drawing limit"
         if cmd.verb == "drag" or (cmd.verb == "hold" and cmd.args.get("key") == "mouse"):
-            if self._turn_strokes >= MAX_STROKES_PER_TURN:
-                return f"more than {MAX_STROKES_PER_TURN} strokes in one turn"
+            if self._turn_strokes >= self._max_strokes:
+                return f"more than {self._max_strokes} strokes in one turn"
             self._turn_strokes += 1
             if cmd.verb == "hold":
                 self._stroke_points = 0
         elif cmd.verb == "move" and held:
-            if self._stroke_points >= MAX_STROKE_POINTS:
-                return f"more than {MAX_STROKE_POINTS} move points in one stroke"
+            if self._stroke_points >= self._max_points:
+                return f"more than {self._max_points} move points in one stroke"
             self._stroke_points += 1
         return None
 

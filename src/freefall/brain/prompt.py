@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
+from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN, PICTURE_STROKE_POINTS, PICTURE_STROKES_PER_TURN
 from ..platforms import PLATFORM_NAMES, local_platform, resolve_platform
 from ..types import Frame
 
@@ -135,6 +135,13 @@ def _platform_prompt(platform: str | None = None) -> str:
 
 
 SYSTEM_PROMPT = _platform_prompt()
+
+# What DRAW_IN_APP says about the stroke limits, and the same with room for a
+# picture (commands.PICTURE_STROKES_PER_TURN, PICTURE_STROKE_POINTS).
+_STROKE_LIMITS = f"at most {MAX_STROKES_PER_TURN} strokes and {MAX_STROKE_POINTS} move points in one stroke"
+_PICTURE_STROKE_LIMITS = (
+    f"at most {PICTURE_STROKES_PER_TURN} strokes and {PICTURE_STROKE_POINTS} move points in one stroke"
+)
 
 # A picture the user asks for ("draw a cat"), on a client with room for one
 # (config `pictures`). Without this rule a model marks up the screen as it
@@ -325,6 +332,8 @@ def system_prompt(
         prompt = prompt.replace(_LINUX_SEARCH_LINE, _LINUX_OPEN_LINES).replace(
             "wait MS ", LINUX_OPEN_COMMAND_LINE + "wait MS ", 1
         )
+    if pictures:
+        prompt = prompt.replace(_STROKE_LIMITS, _PICTURE_STROKE_LIMITS)
     if pictures and draw:
         if guide:
             prompt = prompt.replace(_GUIDE_SHOW_LINE, _GUIDE_SHOW_LINE + "\n" + _GUIDE_PICTURE)

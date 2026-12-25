@@ -470,3 +470,10 @@ def test_the_picture_rule_is_only_for_a_client_with_room_for_a_picture():
         assert system_prompt(platform="linux", guide=guide, pictures=True, draw=False).count("be an illustrator") == 0
     drive = system_prompt(platform="linux", app_client=True, pictures=True)
     assert "stroke X1 Y1 X2 Y2 X3 Y3" in drive and "stroke X1 Y1" not in system_prompt(platform="linux", app_client=True)
+
+
+def test_a_client_with_room_for_a_picture_may_draw_more_strokes_with_the_mouse():
+    plain = system_prompt(platform="linux", app_client=True)
+    room = system_prompt(platform="linux", app_client=True, pictures=True)
+    assert "at most 6 strokes and 40 move points" in plain
+    assert "at most 24 strokes and 120 move points" in room and "at most 6 strokes" not in room

@@ -97,6 +97,10 @@ POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # that lets go of a held button still runs) and the model goes on next turn.
 MAX_STROKES_PER_TURN = 6
 MAX_STROKE_POINTS = 40
+# The same two limits when the user may ask for a picture (config `pictures`):
+# a picture in a paint program is dozens of strokes, and a curve needs points.
+PICTURE_STROKES_PER_TURN = 24
+PICTURE_STROKE_POINTS = 120
 # Rectangles of the screenshot: X Y W H.
 RECT_VERBS = {"inspect", "highlight", "copy"}
 # Guide mode shows, it never acts: `point X Y` (point_at), `point #N`

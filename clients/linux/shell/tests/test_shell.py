@@ -217,5 +217,15 @@ class Painter(unittest.TestCase):
         self.assertEqual(alpha_at(dl.FADE_S + 0.1), 0)
 
 
+
+
+class CaptionText(unittest.TestCase):
+    def test_an_answer_is_written_as_one_plain_paragraph(self):
+        from freefall_shell.app import caption_text
+
+        self.assertEqual(caption_text("## Steps\n1. Open **Files**\n- press `Ctrl+L`\n\n  Done."), "Steps Open Files press Ctrl+L Done.")
+        self.assertEqual(caption_text("  Yes, I can hear you  "), "Yes, I can hear you")
+
+
 if __name__ == "__main__":
     unittest.main()

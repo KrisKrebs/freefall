@@ -16,7 +16,7 @@ from pathlib import Path
 
 MODES = ("dry-run", "guide", "background", "drive")
 DEFAULTS = {
-    "max_tokens": 3000,
+    "max_tokens": 4000,
     "mode": "dry-run",
     "private": "",  # the app Background mode acts on
     "provider": "",  # empty: what the brain's own config says

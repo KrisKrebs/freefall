@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import locale
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -40,6 +41,13 @@ MAX_ENTRIES = 200
 CAPTION_KINDS = ("say", "answer", "error", "you")
 CAPTION_CHARS = 600
 CAPTION_FADE_MS = 600
+
+
+def caption_text(text: str) -> str:
+    """The words of an answer as one plain paragraph: the caption is written
+    word by word, so Markdown marks (#, **, `, list dashes) are left out."""
+    lines = [re.sub(r"^\s*(#{1,6}|[-*+]|\d+[.)])\s+", "", line).strip() for line in text.splitlines()]
+    return re.sub(r"\s+", " ", re.sub(r"[*_`]{1,3}", "", " ".join(line for line in lines if line))).strip()
 
 
 def caption_ms(kind: str, text: str) -> int:
@@ -315,8 +323,8 @@ class Shell(QObject):
             self.show_caption(kind, text)
 
     def show_caption(self, kind: str, text: str) -> None:
-        """Say it over the screen for as long as it takes to read."""
-        text = text.strip()
+        """Write it onto the screen for as long as it takes to read."""
+        text = caption_text(text)
         if len(text) > CAPTION_CHARS:
             text = text[: CAPTION_CHARS - 1].rstrip() + "\u2026"
         self._caption = (kind, text)
