@@ -147,6 +147,7 @@ class Shell(QObject):
         self.values = values
         self.de = german()
         self._status = "Starting"
+        self._title = ""  # the request being worked on (the pill under the orb)
         self._active = self._talking = self._stopped = self._connected = False
         self._level = 0.0
         self._entries: list[dict] = []
@@ -189,6 +190,11 @@ class Shell(QObject):
         if self._stopped:
             return self.t("Stopped")
         return self.t(self._status)
+
+    @pyqtProperty(str, notify=changed)
+    def title(self) -> str:
+        """What is being worked on, for the pill under the orb."""
+        return self._title if self._active else ""
 
     @pyqtProperty(bool, notify=changed)
     def active(self) -> bool:
@@ -253,6 +259,7 @@ class Shell(QObject):
         text = text.strip()
         if text and self._connected:
             self._typed = text
+            self.set(title=text)
             self.say("you", text)
             self.send({"op": "text", "text": text})
 
@@ -579,6 +586,7 @@ class Shell(QObject):
             fresh = d.get("task_id") != self._task
             if fresh and d.get("origin") == "user" and d.get("state") == "active" and d.get("title"):
                 self._task = d.get("task_id")
+                self.set(title=d["title"])
                 if d["title"] != self._typed:
                     self.say("you", d["title"])
         elif kind == "ink.draw":

@@ -1,27 +1,116 @@
-// The bar: one row to type, talk and stop, and an open question when there
-// is one. What Freefall says appears over the screen (Caption.qml); the
-// history, with every command, opens only on its button.
+// Freefall on the screen: the orb at the top with a small pill under it that
+// says what it is doing, and a stop button while there is something to stop.
+// A click on the orb opens the panel to type, talk, switch the mode or read
+// the history; a question (consent, a confirmation) opens it by itself. What
+// Freefall says is written over the screen (Caption.qml).
 import QtQuick
 import QtQuick.Layouts
 
 Item {
     id: root
-    height: plate.height + 16
-    readonly property color accent: shell.talking ? "#ff453a" : shell.active ? "#30d158" : shell.connected ? "#4285ff" : "#98989d"
+    property bool open: false
     readonly property bool asking: shell.question.kind !== undefined
-    // The overlay puts what is said just above the bar, however tall it is.
+    readonly property bool panelShown: open || asking || shell.expanded
+    readonly property bool busy: shell.active || shell.talking
+    readonly property color accent: shell.talking ? "#ff453a" : shell.active ? "#30d158" : shell.connected ? "#4285ff" : "#98989d"
+    width: panelShown ? 576 : Math.max(pill.width + 24, 96)
+    height: (panelShown ? plate.y + plate.height : pill.y + pill.height) + 10
     onHeightChanged: shell.barResized(height)
     Component.onCompleted: shell.barResized(height)
+    onAskingChanged: if (asking) open = false
+
+    Orb {
+        id: orb
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 4
+        look: !shell.connected ? "off" : shell.talking ? "talking" : shell.active ? "working" : "idle"
+        level: shell.level
+
+        MouseArea {
+            anchors.fill: parent
+            anchors.margins: 12
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                root.open = !root.panelShown
+                if (!root.open && shell.expanded)
+                    shell.toggle()
+                if (root.open)
+                    input.forceActiveFocus()
+            }
+        }
+    }
+
+    Rectangle {
+        id: pill
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 70
+        height: 24
+        radius: 12
+        width: row.implicitWidth + (stop.visible ? 14 : 22)
+        color: "#ebe6eef6"
+        border.width: 1
+        border.color: "#22000000"
+
+        Row {
+            id: row
+            x: 11
+            height: parent.height
+            spacing: 6
+
+            Rectangle {  // Drive acts on the real pointer: say so at a glance
+                visible: shell.mode === "drive"
+                anchors.verticalCenter: parent.verticalCenter
+                width: 6
+                height: 6
+                radius: 3
+                color: "#ff9f0a"
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, 260)
+                elide: Text.ElideRight
+                color: "#1b2430"
+                font.pixelSize: 12
+                font.weight: Font.DemiBold
+                text: shell.title.length && !shell.talking ? shell.title : shell.status
+            }
+            Rectangle {
+                id: stop
+                visible: root.busy
+                anchors.verticalCenter: parent.verticalCenter
+                width: 16
+                height: 16
+                radius: 8
+                color: stopArea.containsMouse ? "#c0392b" : "#0b0b0d"
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 6
+                    height: 6
+                    radius: 1.5
+                    color: "white"
+                }
+                MouseArea {
+                    id: stopArea
+                    anchors.fill: parent
+                    anchors.margins: -4
+                    hoverEnabled: true
+                    onClicked: shell.stop()
+                }
+            }
+        }
+    }
 
     Rectangle {
         id: plate
+        visible: root.panelShown
         x: 8
-        y: 8
+        y: pill.y + pill.height + 8
         width: root.width - 16
         height: column.implicitHeight + 20
-        radius: 14
-        color: "#f0161619"
-        border.color: "#40ffffff"
+        radius: 16
+        color: "#f20b0b0d"
+        border.color: "#30ffffff"
         border.width: 1
 
         ColumnLayout {
@@ -95,22 +184,9 @@ Item {
                 spacing: 8
 
                 Rectangle {
-                    width: 10
-                    height: 10
-                    radius: 5
-                    color: root.accent
-                }
-                Text {
-                    Layout.preferredWidth: 96
-                    elide: Text.ElideRight
-                    color: "#d0d0d8"
-                    font.pixelSize: 12
-                    text: shell.status
-                }
-                Rectangle {
                     Layout.fillWidth: true
-                    height: 30
-                    radius: 8
+                    height: 32
+                    radius: 16
                     color: "#1affffff"
                     border.color: input.activeFocus ? root.accent : "#26ffffff"
                     border.width: 1
@@ -118,8 +194,8 @@ Item {
                     TextInput {
                         id: input
                         anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
+                        anchors.leftMargin: 14
+                        anchors.rightMargin: 14
                         verticalAlignment: TextInput.AlignVCenter
                         clip: true
                         color: "white"
@@ -129,8 +205,17 @@ Item {
                         onAccepted: {
                             shell.submit(text)
                             text = ""
+                            root.open = false
                         }
-                        Keys.onEscapePressed: shell.active ? shell.stop() : shell.toggle()
+                        Keys.onEscapePressed: {
+                            if (shell.active)
+                                shell.stop()
+                            else {
+                                root.open = false
+                                if (shell.expanded)
+                                    shell.toggle()
+                            }
+                        }
                     }
                     Text {
                         anchors.fill: input
@@ -143,41 +228,25 @@ Item {
                     }
                 }
                 Chip {
-                    id: mic
                     implicitWidth: 44
+                    radius: 15
                     text: "Mic"
                     strong: shell.talking
                     tint: shell.talking ? "#ccff453a" : "#2affffff"
                     onPressed: shell.talk(true)
                     onReleased: shell.talk(false)
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.bottom: parent.bottom
-                        anchors.margins: 3
-                        height: 3
-                        radius: 1.5
-                        width: (parent.width - 6) * shell.level
-                        color: "white"
-                        visible: shell.talking
-                    }
                 }
                 Chip {
                     // Click: Guide (shows, never acts) <-> Drive (acts, asks first).
+                    radius: 15
                     tint: shell.mode === "drive" ? "#ccff9f0a" : "#2affffff"
                     text: shell.modeLabel
                     onClicked: shell.switchMode()
                 }
                 Chip {
-                    visible: shell.active || shell.talking
-                    strong: true
-                    tint: "#ccff453a"
-                    text: shell.t("Stop")
-                    onClicked: shell.stop()
-                }
-                Chip {
                     implicitWidth: 30
-                    text: shell.expanded ? "v" : "^"
+                    radius: 15
+                    text: shell.expanded ? "^" : "v"
                     onClicked: shell.toggle()
                 }
             }

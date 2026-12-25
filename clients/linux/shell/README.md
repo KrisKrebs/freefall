@@ -35,6 +35,7 @@ newest `clients/target/*/freefall-linux`. `FREEFALL_BRAIN_PYTHON` and
 
 | | |
 |---|---|
+| The orb | Freefall sits at the top centre of the screen as a small orb with a pill under it: grey while it connects, bright while it is ready, turning while it works, swelling with your voice while you talk. The pill names the state or the request being worked on, has the stop button while there is something to stop, and an orange dot in Drive. A click on the orb opens the panel to type, talk, switch Guide and Drive, and read the history; a question opens it by itself. ("The bar" below means this.) |
 | Answers | What Freefall says is written onto the screen: a dot lands in the upper middle, writes the words into a small dark capsule word by word, steps aside, and after the time it takes to read all of it leaves. Your own spoken request is shown the same way in a light capsule. The history is behind `^` in the bar. |
 | Type | Enter sends the request. Esc stops a running one. |
 | Talk | Hold the `Mic` button, or the talk shortcut (Wayland: bound through the GlobalShortcuts portal, the desktop asks once; default `Ctrl+Meta+Space`). Speech is transcribed by the brain, locally with `parakeet:v3` unless the settings say otherwise. |
