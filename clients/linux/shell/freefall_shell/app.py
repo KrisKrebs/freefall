@@ -36,6 +36,17 @@ from .painter import paint
 
 QML = Path(__file__).parent / "qml"
 MAX_ENTRIES = 200
+# What is said over the screen: the answer, an error, and a spoken request.
+CAPTION_KINDS = ("say", "answer", "error", "you")
+CAPTION_CHARS = 600
+CAPTION_FADE_MS = 600
+
+
+def caption_ms(kind: str, text: str) -> int:
+    """How long a caption stays: time to read it, between 2.5 and 16 s."""
+    if kind == "you":
+        return 2500
+    return int(min(16.0, max(3.5, 2.0 + len(text) / 14)) * 1000)
 BRAIN_START_S = 40
 
 GERMAN = {
@@ -121,6 +132,7 @@ class Shell(QObject):
     changed = pyqtSignal()
     entriesChanged = pyqtSignal()
     levelChanged = pyqtSignal()
+    captionChanged = pyqtSignal()
 
     def __init__(self, values: dict, overlay_window=None):
         super().__init__()
@@ -147,6 +159,13 @@ class Shell(QObject):
         self.overlay = overlay_window
         self.canvas: InkCanvas | None = None
         self.tick = QTimer(self, interval=33, timeout=self.repaint)
+        # What is said flies by over the screen and leaves (Caption.qml).
+        self._caption = ("", "")
+        self._bar_height = 62
+        self._typed = ""
+        self._task = None
+        self.caption_over = QTimer(self, singleShot=True, timeout=self.clear_caption)
+        self.caption_gone = QTimer(self, singleShot=True, interval=CAPTION_FADE_MS, timeout=self.repaint)
         self.brain_deadline = QTimer(self, singleShot=True, timeout=self.brain_late)
 
     # ------------------------------------------------------------ for QML
@@ -199,6 +218,24 @@ class Shell(QObject):
     def entries(self) -> list:
         return self._entries
 
+    @pyqtProperty(str, notify=captionChanged)
+    def caption(self) -> str:
+        return self._caption[1]
+
+    @pyqtProperty(str, notify=captionChanged)
+    def captionKind(self) -> str:
+        return self._caption[0]
+
+    @pyqtProperty(int, notify=captionChanged)
+    def barHeight(self) -> int:
+        return self._bar_height
+
+    @pyqtSlot(int)
+    def barResized(self, height: int) -> None:
+        if height > 0 and height != self._bar_height:
+            self._bar_height = height
+            self.captionChanged.emit()
+
     @pyqtProperty(float, notify=levelChanged)
     def level(self) -> float:
         return self._level
@@ -207,6 +244,7 @@ class Shell(QObject):
     def submit(self, text: str) -> None:
         text = text.strip()
         if text and self._connected:
+            self._typed = text
             self.say("you", text)
             self.send({"op": "text", "text": text})
             self.set(expanded=True)
@@ -274,6 +312,25 @@ class Shell(QObject):
             return
         self._entries = (self._entries + [{"kind": kind, "text": text}])[-MAX_ENTRIES:]
         self.entriesChanged.emit()
+        if kind in CAPTION_KINDS and not (kind == "you" and text == self._typed):
+            self.show_caption(kind, text)
+
+    def show_caption(self, kind: str, text: str) -> None:
+        """Say it over the screen for as long as it takes to read."""
+        text = text.strip()
+        if len(text) > CAPTION_CHARS:
+            text = text[: CAPTION_CHARS - 1].rstrip() + "\u2026"
+        self._caption = (kind, text)
+        self.caption_gone.stop()
+        self.caption_over.start(caption_ms(kind, text))
+        self.captionChanged.emit()
+        self.repaint()
+
+    def clear_caption(self) -> None:
+        if self._caption[1]:
+            self._caption = (self._caption[0], "")
+            self.captionChanged.emit()
+            self.caption_gone.start()  # the overlay stays up while it fades
 
     def set_mode(self, mode: str, parent=None) -> None:
         back = self.values["mode"]
@@ -466,7 +523,6 @@ class Shell(QObject):
             self.changed.emit()
         elif kind == "consent":
             self._question = {"kind": "consent", "text": e["question"].split(" Press Enter")[0]}
-            self.set(expanded=True)
             self.changed.emit()
         elif kind == "confirm":
             self._question = {
@@ -474,7 +530,6 @@ class Shell(QObject):
                 "id": e["id"],
                 "text": f"{self.t('The agent wants to:')} {e['summary']}",
             }
-            self.set(expanded=True)
             self.changed.emit()
         elif kind == "talk_key":
             self.set(talk_keys=e["keys"])
@@ -512,6 +567,13 @@ class Shell(QObject):
             self.speak(d.get("text", ""))
         elif kind == "error":
             self.say("error", d.get("message") or d.get("code") or "error")
+        elif kind == "task.updated":
+            # A spoken request: show what was understood. A typed one is known.
+            fresh = d.get("task_id") != self._task
+            if fresh and d.get("origin") == "user" and d.get("state") == "active" and d.get("title"):
+                self._task = d.get("task_id")
+                if d["title"] != self._typed:
+                    self.say("you", d["title"])
         elif kind == "ink.draw":
             self.flash(d)
         elif kind == "computer.commands":
@@ -529,7 +591,6 @@ class Shell(QObject):
             answer = self.board.add(drawlines.placed(parsed, mapping) if mapping else parsed, time.monotonic())
             if answer:
                 self.say("answer", answer)
-                self.set(expanded=True)
             self.repaint()
         elif verb == "done":
             self.say("say", drawlines.unquote(line[4:].strip()) if '"' in line else "")
@@ -566,9 +627,10 @@ class Shell(QObject):
         shapes = self.board.visible(now)
         self.canvas.shapes = shapes
         self.canvas.update()
-        if shapes and not self.overlay.isVisible():
+        wanted = bool(shapes) or bool(self._caption[1]) or self.caption_gone.isActive()
+        if wanted and not self.overlay.isVisible():
             self.overlay.show()
-        elif not shapes and self.overlay.isVisible():
+        elif not wanted and self.overlay.isVisible():
             self.overlay.hide()
         if self.board.animating(now):
             if not self.tick.isActive():

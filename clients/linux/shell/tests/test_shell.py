@@ -60,7 +60,7 @@ class Events(unittest.TestCase):
         s = Recorder()
         s.on_event({"ev": "consent", "question": "Freefall sends your screen to X. Press Enter to accept", "recipients": ["X"]})
         self.assertEqual(s.question["text"], "Freefall sends your screen to X.")
-        self.assertTrue(s.expanded)
+        self.assertFalse(s.expanded)  # the question shows without the history
         s.answer(True)
         s.on_event({"ev": "confirm", "id": "k_1", "summary": "send the mail", "countdown_s": 60})
         s.answer(False)
@@ -86,6 +86,45 @@ class Events(unittest.TestCase):
         s.clearDrawings()
         self.assertEqual(s.board.shapes, [])
         self.assertEqual(s.sent[-1]["data"], {"kind": "cleared", "ids": [], "by": "user"})
+
+
+class Caption(unittest.TestCase):
+    def test_what_is_said_flies_by_and_commands_do_not(self):
+        s = Recorder()
+        s.on_event(brain("computer.commands", cmds=[{"line": "drag 1 2 3 4"}]))
+        self.assertEqual(s.caption, "")
+        s.on_event(brain("say", text="Here is the house."))
+        self.assertEqual((s.captionKind, s.caption), ("say", "Here is the house."))
+        self.assertFalse(s.expanded)
+        s.on_event(brain("error", message="no frame"))
+        self.assertEqual((s.captionKind, s.caption), ("error", "no frame"))
+        s.clear_caption()
+        self.assertEqual(s.caption, "")
+        self.assertEqual([e["kind"] for e in s.entries], ["cmd", "say", "error"])
+
+    def test_a_spoken_request_is_shown_and_a_typed_one_is_not_repeated(self):
+        s = Recorder()
+        s.submit("open the settings")
+        self.assertEqual(s.caption, "")
+        task = dict(origin="user", state="active", task_id=1, title="open the settings")
+        s.on_event(brain("task.updated", **task))
+        self.assertEqual(s.caption, "")
+        heard = dict(origin="user", state="active", task_id=2, title="draw a house")
+        s.on_event(brain("task.updated", **heard))
+        s.on_event(brain("task.updated", **heard))
+        self.assertEqual((s.captionKind, s.caption), ("you", "draw a house"))
+        self.assertEqual([e["text"] for e in s.entries if e["kind"] == "you"], ["open the settings", "draw a house"])
+
+    def test_a_caption_stays_long_enough_to_read_and_never_forever(self):
+        from freefall_shell.app import CAPTION_CHARS, caption_ms
+
+        self.assertEqual(caption_ms("say", "Done."), 3500)
+        self.assertEqual(caption_ms("say", "x" * 140), 12000)
+        self.assertEqual(caption_ms("answer", "x" * 5000), 16000)
+        self.assertEqual(caption_ms("you", "x" * 500), 2500)
+        s = Recorder()
+        s.on_event(brain("say", text="word " * 400))
+        self.assertEqual(len(s.caption), CAPTION_CHARS)
 
 
 class ModeButton(unittest.TestCase):

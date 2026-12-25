@@ -1,5 +1,5 @@
 // What the brain draws: a layer-shell surface over the whole screen that
-// takes no input. Shown only while something is drawn.
+// takes no input. Shown only while something is drawn or said.
 import QtQuick
 import QtQuick.Window
 import Freefall
@@ -20,4 +20,5 @@ Window {
         objectName: "ink"
         anchors.fill: parent
     }
+    Caption {}
 }

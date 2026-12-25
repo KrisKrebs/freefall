@@ -35,6 +35,7 @@ newest `clients/target/*/freefall-linux`. `FREEFALL_BRAIN_PYTHON` and
 
 | | |
 |---|---|
+| Answers | What Freefall says appears as light text over the screen, just above the bar, and leaves again; a spoken request is shown the same way as it was understood. The history, with every command, opens with the `^` button of the bar. |
 | Type | Enter sends the request. Esc stops a running one. |
 | Talk | Hold the `Mic` button, or the talk shortcut (Wayland: bound through the GlobalShortcuts portal, the desktop asks once; default `Ctrl+Meta+Space`). Speech is transcribed by the brain, locally with `parakeet:v3` unless the settings say otherwise. |
 | Modes (tray menu; the mode button of the bar switches Guide and Drive) | Dry run: plans, posts nothing. Guide: explains and draws, never acts. One app: acts on one named app through its accessibility tree, not the pointer. Drive: your real pointer and keyboard. |

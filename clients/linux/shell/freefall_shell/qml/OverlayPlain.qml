@@ -18,4 +18,5 @@ Window {
         objectName: "ink"
         anchors.fill: parent
     }
+    Caption {}
 }

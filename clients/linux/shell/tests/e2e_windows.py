@@ -19,8 +19,9 @@ from freefall_shell.app import build, close
 out = Path(sys.argv[1])
 app, shell, bar, overlay = build(sys.argv[:1])
 bar.show()
-shell.say("say", "The bar and the overlay are up.")
-shell.set(expanded=True, connected=True, status="Listening")
+shell.say("note", "The bar and the overlay are up.")
+shell.say("say", sys.argv[2] if len(sys.argv) > 2 else "This is said over the screen, above the bar, and leaves again.")
+shell.set(connected=True, status="Listening")
 for line in ['box 100 100 300 120 "a box" keep', 'step 1 500 300 "first" keep', 'arrow 600 500 300 250 "go" keep']:
     shell.board.add(dl.parse(line), time.monotonic())
 shell.repaint()

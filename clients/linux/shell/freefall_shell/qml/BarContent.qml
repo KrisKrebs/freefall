@@ -1,5 +1,6 @@
-// The bar: what was said (when open), an open question, and the row to
-// type, talk and stop.
+// The bar: one row to type, talk and stop, and an open question when there
+// is one. What Freefall says appears over the screen (Caption.qml); the
+// history, with every command, opens only on its button.
 import QtQuick
 import QtQuick.Layouts
 
@@ -8,6 +9,9 @@ Item {
     height: plate.height + 16
     readonly property color accent: shell.talking ? "#ff453a" : shell.active ? "#30d158" : shell.connected ? "#4285ff" : "#98989d"
     readonly property bool asking: shell.question.kind !== undefined
+    // The overlay puts what is said just above the bar, however tall it is.
+    onHeightChanged: shell.barResized(height)
+    Component.onCompleted: shell.barResized(height)
 
     Rectangle {
         id: plate
