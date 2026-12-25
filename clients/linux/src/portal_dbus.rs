@@ -683,6 +683,85 @@ pub fn start_shortcut_monitor(tx: Sender<monitor::Signal>) -> Result<String, Str
     Ok(keys)
 }
 
+// ------------------------------------------------------------------ talk shortcut
+
+/// Bind the push-to-talk shortcut and call `held` with true when the keys go
+/// down and false when they come up. Returns the keys the compositor bound.
+/// A session of its own: when it fails, talking is the shell's button and
+/// nothing else changes.
+pub fn start_talk_shortcut(
+    preferred: &str,
+    held: impl Fn(bool) + Send + Sync + 'static,
+) -> Result<String, String> {
+    const GS: &str = "org.freedesktop.portal.GlobalShortcuts";
+    let mut p = Portal::connect()?;
+    let app_id = monitor::app_id(std::env::var("FREEFALL_APP_ID").ok());
+    let registered = p
+        .conn
+        .call_method(
+            Some(DESTINATION),
+            OBJECT,
+            Some("org.freedesktop.host.portal.Registry"),
+            "Register",
+            &(app_id.as_str(), Options::new()),
+        )
+        .map(|_| ())
+        .map_err(e);
+    let session = p.create_session(GS)?;
+    let token = p.token();
+    let mut o = Options::new();
+    o.insert("handle_token", Value::from(token.as_str()));
+    let mut props: HashMap<&str, Value> = HashMap::new();
+    props.insert("description", Value::from("Talk to Freefall (hold)"));
+    props.insert("preferred_trigger", Value::from(preferred));
+    let shortcuts = vec![(monitor::TALK_SHORTCUT_ID, props)];
+    let results = p
+        .request(
+            GS,
+            "BindShortcuts",
+            &token,
+            &(ObjectPath::from(&session), shortcuts, "", o),
+        )
+        .map_err(|err| monitor::bind_error(err, &app_id, &registered))?;
+    let bound = results.get("shortcuts").map(|v| parse_shortcuts(v)).unwrap_or_default();
+    let keys = monitor::trigger_of(&bound, monitor::TALK_SHORTCUT_ID)
+        .ok_or("the compositor bound no keys to the talk shortcut")?;
+    let keep = std::sync::Arc::new(p);
+    let held = std::sync::Arc::new(held);
+    for (signal, down) in [("Activated", true), ("Deactivated", false)] {
+        let proxy = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy>::new(&keep.conn)
+            .destination(DESTINATION)
+            .map_err(e)?
+            .path(OBJECT)
+            .map_err(e)?
+            .interface(GS)
+            .map_err(e)?
+            .cache_properties(CacheProperties::No)
+            .build()
+            .map_err(e)?;
+        let signals = proxy.receive_signal(signal).map_err(e)?;
+        let (keep, held, session) = (keep.clone(), held.clone(), session.clone());
+        std::thread::Builder::new()
+            .name(format!("freefall-talk-{}", signal.to_lowercase()))
+            .spawn(move || {
+                let _keep = keep;
+                for msg in signals {
+                    let Ok((handle, id, _ts, _o)) = msg
+                        .body()
+                        .deserialize::<(OwnedObjectPath, String, u64, HashMap<String, OwnedValue>)>()
+                    else {
+                        continue;
+                    };
+                    if handle == session && id == monitor::TALK_SHORTCUT_ID {
+                        held(down);
+                    }
+                }
+            })
+            .map_err(|err| format!("talk shortcut thread: {err}"))?;
+    }
+    Ok(keys)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

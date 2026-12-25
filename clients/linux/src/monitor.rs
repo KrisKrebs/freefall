@@ -65,6 +65,19 @@ pub enum Signal {
     Stop,
 }
 
+/// Push to talk for a desktop shell (`app`): held to talk, a session of its
+/// own so the stop shortcut never depends on it.
+pub const TALK_SHORTCUT_ID: &str = "freefall-talk";
+pub const TALK_SHORTCUT_TRIGGER: &str = "CTRL+LOGO+space";
+
+/// The keys the compositor bound to shortcut `id`, if it bound any.
+pub fn trigger_of(shortcuts: &[(String, String)], id: &str) -> Option<String> {
+    shortcuts
+        .iter()
+        .find(|(bound, trigger)| bound == id && !trigger.trim().is_empty())
+        .map(|(_, trigger)| trigger.trim().to_string())
+}
+
 pub fn shortcut_activated(id: &str) -> Option<Signal> {
     (id == STOP_SHORTCUT_ID).then_some(Signal::Stop)
 }

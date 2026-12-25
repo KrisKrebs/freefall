@@ -2,8 +2,8 @@
 //!
 //! ```text
 //! freefall-linux app [--brain URL] [--mode dry-run|background|guide|drive] [--private NAME|pid:N]
-//!                    [--drive-consent] [--draw] [--mic SOURCE] [--max-width N]
-//!                    [--show-password-managers] [--fake]
+//!                    [--drive-consent] [--draw] [--mic SOURCE] [--talk-key KEYS]
+//!                    [--max-width N] [--show-password-managers] [--fake]
 //! ```
 //!
 //! The shell (bar, tray icon, overlay) starts this, writes controls to its
@@ -21,6 +21,9 @@
 //! - Confirmations: the user answers them (`confirm` event, `confirm`
 //!   control) instead of a fixed no.
 //! - Push to talk: `talk` controls record the microphone ([`crate::mic`]).
+//!   With `--talk-key` the desktop also binds a global shortcut (Wayland:
+//!   the GlobalShortcuts portal; the user confirms the keys there) that
+//!   talks while it is held.
 //! - Drawing: with `--draw` the client declares the `draw` capability and
 //!   the shell draws what the brain sends, with the `frame` events mapping a
 //!   frame's pixels to the screen.
@@ -30,7 +33,7 @@
 
 use std::io::{BufRead, Write};
 use std::rc::Rc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use freefall_client_core::app::{self, Control, Mic, NoMic};
@@ -48,7 +51,8 @@ use crate::mic::{PipeWireMic, valid_source};
 use crate::{CLIENT_NAME, real_backends, require_monitor, user_monitor, with_cause};
 
 pub const USAGE: &str = "usage: freefall-linux app [--brain URL] [--mode dry-run|background|guide|drive] \
-[--private NAME|pid:N] [--drive-consent] [--draw] [--mic SOURCE] [--max-width N] [--show-password-managers] [--fake]
+[--private NAME|pid:N] [--drive-consent] [--draw] [--mic SOURCE] [--talk-key KEYS] [--max-width N] \
+[--show-password-managers] [--fake]
 Controls on stdin and events on stdout, one JSON object per line. Started by a desktop shell.";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +64,9 @@ pub struct AppArgs {
     pub draw: bool,
     /// The PipeWire source push to talk records from; None: the default.
     pub mic: Option<String>,
+    /// The keys asked for as the push-to-talk shortcut (the desktop may bind
+    /// others); None: no shortcut, only the shell's own button.
+    pub talk_key: Option<String>,
 }
 
 pub fn parse_args(args: &[String]) -> Result<AppArgs, String> {
@@ -77,6 +84,7 @@ pub fn parse_args(args: &[String]) -> Result<AppArgs, String> {
         drive_consent: false,
         draw: false,
         mic: None,
+        talk_key: None,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -93,6 +101,14 @@ pub fn parse_args(args: &[String]) -> Result<AppArgs, String> {
                     return Err("--mic takes a PipeWire source name or serial (pactl list short sources)".into());
                 }
                 a.mic = Some(source);
+            }
+            "--talk-key" => {
+                let keys = value()?;
+                let named = |k: &str| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                if !keys.split('+').all(named) {
+                    return Err("--talk-key takes keys like CTRL+LOGO+space".into());
+                }
+                a.talk_key = Some(keys);
             }
             "--fake" => a.run.fake = true,
             "--show-password-managers" => a.run.show_password_managers = true,
@@ -122,10 +138,11 @@ fn log(text: impl Into<String>) {
     emit(json!({ "ev": "log", "text": text.into() }));
 }
 
-/// Read the shell's controls on a thread. The channel closes with stdin,
-/// which ends the session: a shell that crashed never leaves an agent running.
-fn controls() -> Receiver<Control> {
+/// Read the shell's controls on a thread. A closed stdin is a `quit`, which
+/// ends the session: a shell that crashed never leaves an agent running.
+fn controls() -> (Sender<Control>, Receiver<Control>) {
     let (tx, rx) = channel();
+    let out = tx.clone();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
@@ -141,8 +158,9 @@ fn controls() -> Receiver<Control> {
                 Err(why) => log(format!("control ignored: {why}")),
             }
         }
+        let _ = tx.send(Control::Quit);
     });
-    rx
+    (out, rx)
 }
 
 /// The consent question as an event; the answer is the next `consent`
@@ -193,8 +211,22 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn talk_shortcut(keys: &str, held: impl Fn(bool) + Send + Sync + 'static) -> Result<String, String> {
+    if crate::display::detect(&|k| std::env::var(k).ok()) != crate::display::DisplayServer::Wayland {
+        return Err("global shortcuts need the Wayland GlobalShortcuts portal; use the bar's button".into());
+    }
+    crate::portal_dbus::start_talk_shortcut(keys, held)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn talk_shortcut(_keys: &str, _held: impl Fn(bool) + Send + Sync + 'static) -> Result<String, String> {
+    Err("not on this OS".into())
+}
+
 fn run(a: &AppArgs) -> Result<(), String> {
-    let rx = Rc::new(controls());
+    let (tx, rx) = controls();
+    let rx = Rc::new(rx);
     emit(json!({ "ev": "starting", "mode": a.run.mode.as_str(), "private": a.run.private }));
     // On Wayland this is where the desktop asks what to share (and, for
     // drive, whether to allow remote control).
@@ -218,6 +250,11 @@ fn run(a: &AppArgs) -> Result<(), String> {
     cfg.drive_consent = a.run.mode == Mode::Drive && a.drive_consent;
     if a.draw {
         cfg.capabilities.push("draw".into());
+        // The overlay is a window like any other: a full-screen frame shows
+        // the drawings, and the brain tells the model which marks are its own.
+        if a.run.private.is_none() {
+            cfg.capabilities.push("draw.visible".into());
+        }
     }
     let verified = cfg.owner_token.is_some();
     let transport = WsTransport::connect(&a.run.brain, Duration::from_secs(5))?;
@@ -242,6 +279,18 @@ fn run(a: &AppArgs) -> Result<(), String> {
         "private": a.run.private,
         "stops": stops,
     }));
+    // The talk shortcut sends the same controls as the shell's button.
+    if let Some(keys) = a.talk_key.as_deref().filter(|_| !a.run.fake) {
+        let tx = std::sync::Mutex::new(tx.clone());
+        match talk_shortcut(keys, move |down| {
+            if let Ok(tx) = tx.lock() {
+                let _ = tx.send(Control::Talk(down));
+            }
+        }) {
+            Ok(bound) => emit(json!({ "ev": "talk_key", "keys": bound })),
+            Err(why) => log(format!("no talk shortcut: {why}")),
+        }
+    }
     // Real sessions: the user accepts the recipients before the first frame.
     if !a.run.fake {
         let mut gate = Gate::new(consent::default_path(), false, ask_the_shell(rx.clone(), recipients.clone()));
@@ -288,6 +337,9 @@ mod tests {
         assert_eq!(a.run.text, None, "requests come as controls, never as a flag");
         assert!(parse_args(&s(&["--mode", "background"])).is_err());
         assert!(parse_args(&s(&["--mic", "--target"])).is_err());
+        let keys = parse_args(&s(&["--talk-key", "CTRL+LOGO+space"])).unwrap();
+        assert_eq!(keys.talk_key.as_deref(), Some("CTRL+LOGO+space"));
+        assert!(parse_args(&s(&["--talk-key", "CTRL+ space"])).is_err());
         assert!(parse_args(&s(&["--text", "hi"])).is_err());
         assert_eq!(parse_args(&s(&["--help"])).unwrap_err(), USAGE);
     }

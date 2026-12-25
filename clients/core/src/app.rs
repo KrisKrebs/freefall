@@ -674,6 +674,35 @@ mod tests {
     }
 
     #[test]
+    fn draw_lines_run_only_for_a_shell_that_draws() {
+        for (draws, line, ok) in [
+            (true, "box 10 20 30 40 \"here\" keep", true),
+            (true, "box #3 \"here\"", false),
+            (false, "box 10 20 30 40", false),
+        ] {
+            let (mut c, mut brain) = session(Mode::Guide, ConfirmPolicy::Ask);
+            if draws {
+                c.cfg.capabilities.push("draw".into());
+            }
+            say(
+                &mut brain,
+                ev::COMMANDS,
+                json!({ "cmds": [{ "cmd_id": "c_1", "line": line, "frame_seq": 1, "mode": "guide" }] }),
+            );
+            let events = serve_with(&mut c, vec![], &mut NoMic, |e, tx| {
+                if e["ev"] == "result" {
+                    let _ = tx.send(Control::Quit);
+                }
+            });
+            let result = events.iter().find(|e| e["ev"] == "result").unwrap();
+            assert_eq!(result["ok"], ok, "{line}: {result}");
+            // The shell draws from the command itself, whole.
+            let cmd = events.iter().find(|e| e["type"] == ev::COMMANDS).unwrap();
+            assert_eq!(cmd["data"]["cmds"][0]["line"], line);
+        }
+    }
+
+    #[test]
     fn typed_text_never_reaches_the_shell() {
         let raw = encode(
             ev::COMMANDS,

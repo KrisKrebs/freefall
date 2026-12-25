@@ -119,6 +119,35 @@ impl Line {
     }
 }
 
+/// The verbs of draw lines (`freefall/draw.py`): shapes, ink, cards and the
+/// answer card. A client with the `draw` capability gets them in the command
+/// stream; they post no input.
+pub const DRAW_VERBS: [&str; 16] = [
+    "box", "highlight", "circle", "ellipse", "line", "arrow", "stroke", "step", "label", "card", "text", "pen",
+    "marker", "erase", "answer", "clear",
+];
+
+/// The verb of a draw line, or None for any other line.
+pub fn draw_verb(line: &str) -> Option<&'static str> {
+    let line = line.trim();
+    let end = line.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(line.len());
+    let (word, rest) = line.split_at(end);
+    if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+        return None;
+    }
+    DRAW_VERBS.iter().copied().find(|v| v.eq_ignore_ascii_case(word))
+}
+
+/// A draw line placed on an element of the turn's table (`box #3 "here"`)
+/// instead of at coordinates.
+pub fn draws_on_element(line: &str) -> bool {
+    let mut toks = line.split_whitespace().skip(1);
+    let first = toks.next();
+    // `step K #N`: the element follows the badge's number.
+    let place = if draw_verb(line) == Some("step") { toks.next() } else { first };
+    place.is_some_and(|t| t.len() > 1 && t.starts_with('#') && t[1..].bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Arguments, separated by spaces or commas.
 fn tokens(rest: &str) -> impl Iterator<Item = &str> {
     rest.split(|c: char| c.is_whitespace() || c == ',')
@@ -438,6 +467,22 @@ fn element(verb: &str, right: bool, rest: &str) -> Result<Line, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draw_lines_are_told_from_input_lines() {
+        assert_eq!(draw_verb("box 10 20 30 40 \"here\" keep"), Some("box"));
+        assert_eq!(draw_verb("clear"), Some("clear"));
+        assert_eq!(draw_verb("answer \"# Title\""), Some("answer"));
+        assert_eq!(draw_verb("  Arrow 1 2 3 4"), Some("arrow"));
+        for line in ["click 10 20", "type \"box 1 2 3 4\"", "boxes 1 2", "text_field 1", "press enter", ""] {
+            assert_eq!(draw_verb(line), None, "{line}");
+        }
+        assert!(draws_on_element("box #3 \"here\""));
+        assert!(draws_on_element("step 2 #14"));
+        assert!(!draws_on_element("box 10 20 30 40 color=#ff0000"));
+        assert!(!draws_on_element("step 3 100 200 \"#1\""));
+        assert!(!draws_on_element("label 5 5 \"#7 is next\""));
+    }
 
     #[test]
     fn parses_the_demo_script_and_elements() {

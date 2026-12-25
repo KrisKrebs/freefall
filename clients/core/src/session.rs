@@ -618,6 +618,17 @@ impl<T: Transport> Client<T> {
         if self.stopped {
             return Err("bad_command: stopped by the user".into());
         }
+        // Draw lines post no input: the shell that declared `draw` shows them
+        // (it reads them from the command stream), in every mode.
+        if lines::draw_verb(&c.line).is_some() {
+            if !self.cfg.capabilities.iter().any(|c| c == "draw") {
+                return Err("bad_command: this client does not draw".into());
+            }
+            if lines::draws_on_element(&c.line) {
+                return Err("bad_command: this client draws at coordinates, not on #N elements".into());
+            }
+            return Ok(json!({ "via": "overlay" }));
+        }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
