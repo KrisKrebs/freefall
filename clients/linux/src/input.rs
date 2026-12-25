@@ -42,6 +42,14 @@ pub enum Op {
 }
 
 pub fn ops(events: &[PlannedEvent]) -> Result<Vec<Op>, String> {
+    ops_scaled(events, crate::pixels::frame_factor())
+}
+
+/// `ops` for a frame scaled down by `factor`: a scroll is planned in
+/// screenshot pixels and the wheel moves screen pixels, so it turns `factor`
+/// times as far (`pixels::frame_factor`).
+pub fn ops_scaled(events: &[PlannedEvent], factor: u32) -> Result<Vec<Op>, String> {
+    let k = factor.max(1) as i64;
     let mut out = Vec::new();
     for e in events {
         match e {
@@ -55,7 +63,7 @@ pub fn ops(events: &[PlannedEvent]) -> Result<Vec<Op>, String> {
                 press: false,
             }),
             PlannedEvent::Scroll { dx, dy } => {
-                for (b, n) in keysyms::scroll_buttons(*dx, *dy) {
+                for (b, n) in keysyms::scroll_buttons(dx.saturating_mul(k), dy.saturating_mul(k)) {
                     out.push(Op::Scroll { x_button: b, count: n });
                 }
             }
@@ -238,6 +246,9 @@ mod tests {
         let o = ops(&ev).unwrap();
         assert_eq!(o[0], Op::Motion { x: 10.5, y: 20.5 });
         assert_eq!(o[3], Op::Scroll { x_button: 5, count: 2 });
+        // A frame at half the screen's size: the same scroll turns twice as far.
+        assert_eq!(ops_scaled(&ev, 2).unwrap()[3], Op::Scroll { x_button: 5, count: 4 });
+        assert_eq!(ops_scaled(&ev, 0).unwrap()[3], Op::Scroll { x_button: 5, count: 2 });
         assert_eq!(
             o[4],
             Op::Key {

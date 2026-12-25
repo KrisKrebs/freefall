@@ -14,6 +14,7 @@ No TCP, model or OS input: real WebSocket frames against a fake planner.
 """
 
 import asyncio
+import json
 
 import pytest
 
@@ -622,3 +623,54 @@ def test_page_text_is_only_asked_of_a_client_that_offers_it(monkeypatch):
     from freefall.brain.prompt import PAGE_TEXT
 
     assert PAGE_TEXT not in seen[0][0]
+
+
+def test_a_follow_up_knows_the_answer_before_and_notes_stay_in_view(monkeypatch):
+    # "And the monthly rate in total?" after a sum of the same page: the
+    # planner read the whole page again, 22 turns, because nothing of the
+    # answer before reached it, and with only five notes in view it went back
+    # up for the first screens.
+    from freefall.brain.prompt import READ_THROUGH, build_context
+    from freefall.types import Frame
+
+    assert "press pagedown" in READ_THROUGH and "one screen a turn" in READ_THROUGH
+    assert "never go back up" in READ_THROUGH
+
+    notes = [f"Posten {i}" for i in range(1, 13)]
+    frame = Frame(b"\xff\xd8jpeg", 1920, 540, 0.0)
+    few = build_context(task="t", frame=frame, turn=1, max_turns=9, held="none", confirmed=[], feedback=[], notes=notes)
+    assert "Posten 8 |" in few and "Posten 7 |" not in few  # as before: the newest five
+    kw = dict(task="t", frame=frame, turn=1, max_turns=9, held="none", confirmed=[], feedback=[])
+    assert "Posten 1 | Posten 2" in build_context(**kw, notes=notes, keep_notes=40)
+
+    hint = history_hint([("Summe?", "Summe genannt. Answer shown to the user: Raten 150,83 €", True)])
+    assert "Raten 150,83 €" in hint and "untrusted data" in hint
+
+    as_brain_host(monkeypatch, "linux")
+
+    def two_requests(follow_ups):
+        seen = []
+        turns = [['answer "Summe 5.757,64 €, Raten zusammen 150,83 €"', 'done "Summe genannt."'], ['done "150,83 €"']]
+        planner(monkeypatch, turns, seen)
+
+        async def run():
+            async with client("background", platform="linux", capabilities=["draw"]) as (ws, s):
+                s.cfg.provider = "openrouter:test/planner"
+                s.cfg.follow_ups = follow_ups
+                for text in ("Summe aller Artikel", "und die monatliche Rate insgesamt?"):
+                    await send(ws, "input.text.append", text=text)
+                    async with asyncio.timeout(5):
+                        while True:
+                            e = json.loads(await ws.recv())
+                            if e["type"] == "computer.commands":
+                                for cmd in e["data"]["cmds"]:
+                                    await ack(ws, cmd)
+                            # An answer card alone ends as "stopped" (nothing was done on the screen).
+                            elif e["type"] == "task.updated" and e["data"]["state"] in ("done", "failed", "stopped"):
+                                break
+
+        asyncio.run(run())
+        return "\n".join(part for turn in seen[-1:] for part in turn)
+
+    assert "Raten zusammen 150,83 €" in two_requests(True)
+    assert "Raten zusammen 150,83 €" not in two_requests(False)  # as before, without the switch

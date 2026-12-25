@@ -329,6 +329,9 @@ class BrainConfig:
     handoff: bool = False
     paint_app: str = ""  # where a picture is drawn (prompt.paint_rule); empty: on the screen
     read_through: bool = False  # a page is read to its end before a sum of it is answered
+    # Notes of the task the planner sees each turn. Reading a page to its end
+    # writes one a screen, and with five the first screens were read again.
+    keep_notes: int = 5
     page_text: bool = False  # the client reads the browser page's whole text when asked (prompt.PAGE_TEXT)
     # The Freefall app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
@@ -855,6 +858,7 @@ class Brain:
         self.takeovers = 0
         self.task_from_partial = False
         self._done_summary: str | None = None
+        self.answer_text = ""  # the newest answer card of this run (a follow-up may ask about it)
         self._last_dispatch_t: float | None = None
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
@@ -2021,6 +2025,7 @@ class Brain:
             self._spoke = True
         elif cmd.verb in ("answer", "el_answer"):
             self.print(f"answer: {len(cmd.args['text'])} chars")
+            self.answer_text = cmd.args["text"]
             self.said.append(cmd.args["text"])
             self._spoke = True
             self._answered = True
@@ -2568,6 +2573,7 @@ class Brain:
             )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
+        keep_notes = max(self.cfg.keep_notes, 1)
         parts = dict(
             task=self.task,
             frame=frame,
@@ -2578,7 +2584,9 @@ class Brain:
             confirmed_names=self._names_in_history(),
             feedback=self.feedback,
             tasks_summary=self.tasks.summary(),
-            notes=self.tasks.notes(a.id) if a and a.status != "done" else [],  # notes(None) includes every task
+            # notes(None) includes every task
+            notes=self.tasks.notes(a.id, limit=max(10, keep_notes)) if a and a.status != "done" else [],
+            keep_notes=keep_notes,
             transcript=self.transcript,
             cursor_px=cursor_px,
             hints=self.hints,

@@ -139,7 +139,7 @@ SYSTEM_PROMPT = _platform_prompt()
 # "Add up the open amounts on this page": the screenshot is one screen of the
 # page. A model answers from it, or looks at the same screen again and again
 # (inspect shows nothing new), and the sum is of three rows out of twenty.
-READ_THROUGH = """- A screenshot is one screen of a page, not the page. When the answer depends on everything in a page, list or table (a sum, a count, all entries, the largest or the newest), read it to its end before you answer: note what this screen shows with note "..." (the values themselves, you only ever see the newest screenshot), scroll on by about three quarters of the visible height (scroll X Y 0 DY with the pointer over the list, or press pagedown), and go on like that until the end of the list is on the screen or a screenshot shows nothing new. If a screenshot comes back unchanged, the scroll did not reach the list: click an empty spot inside it first, or use press pagedown or press end. Never look at the same screen twice, and never inspect a region to read what a scroll would show. Then compute from every value you noted, name the values in the answer so the user can check them, and say so if a part could not be read."""
+READ_THROUGH = """- A screenshot is one screen of a page, not the page. When the answer depends on everything in a page, list or table (a sum, a count, all entries, the largest or the newest), read it to its end before you answer: go through it one screen a turn. In one turn: note "..." with every value this screen shows (the values themselves, you only ever see the newest screenshot; the last entry may be cut off at the lower edge, then say so in the note and read it on the next screen), then move on a whole screen with press pagedown, and nothing else. Before the first pagedown click once on an empty spot of the page so the keys reach it. A pagedown keeps the last lines of the screen before in view, so nothing is skipped and nothing has to be read twice. Go on until the end of the list is on the screen or a screenshot shows nothing new. Use scroll X Y 0 DY (about three quarters of the visible height, pointer over the list) only for a list inside a page that the keys do not move. If a screenshot comes back unchanged, the keys did not reach the list: click an empty spot inside it, then go on. Never look at the same screen twice, never go back up to read again what you noted, and never inspect a region to read what the next screen would show. Your notes of this task all stay in front of you. Then compute from every value you noted, name the values in the answer so the user can check them, and say so if a part could not be read."""
 # "He could have read the page instead of five screenshots of the same
 # screen": with a client that reads the browser page (capability page.text)
 # the model asks for the page's text and gets all of it at once.
@@ -473,6 +473,7 @@ def build_context(
     feedback: list[str],
     tasks_summary: str = "",
     notes: list[str] | None = None,
+    keep_notes: int = 5,
     transcript: list[str] | None = None,
     cursor_px: tuple[int, int] | None = None,
     hints: list[str] | None = None,
@@ -493,7 +494,7 @@ def build_context(
     if tasks_summary and tasks_summary != "none":
         lines.append("Tasks:\n" + tasks_summary)
     if notes:
-        lines.append("Notes: " + " | ".join(notes[-5:]))
+        lines.append("Notes: " + " | ".join(notes[-max(keep_notes, 1) :]))
     if app_notes:
         app, app_lines = app_notes
         app_lines = [plain for plain in map(plain_note, app_lines) if plain]

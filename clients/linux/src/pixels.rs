@@ -252,6 +252,29 @@ pub fn frame_width() -> u32 {
 pub fn set_frame_width(width: u32) {
     FRAME_WIDTH.store(width, std::sync::atomic::Ordering::Relaxed);
 }
+
+/// How many screen pixels one screenshot pixel of the newest frame stands
+/// for (1: not scaled down). The planner writes a scroll in screenshot
+/// pixels, a wheel notch moves screen pixels: on a 3840 px wide screen sent
+/// as 1920 px, `scroll X Y 0 340` moved the page 180 of those 340 px.
+static FRAME_FACTOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+pub fn frame_factor() -> u32 {
+    FRAME_FACTOR.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `Canvas::fit_width` to this run's width cap, for a frame that goes to the
+/// planner: it also notes the factor for `frame_factor`.
+pub fn fit_frame(canvas: Canvas) -> Canvas {
+    let max_w = frame_width();
+    let k = if max_w == 0 || canvas.width <= max_w {
+        1
+    } else {
+        canvas.width.div_ceil(max_w)
+    };
+    FRAME_FACTOR.store(k, std::sync::atomic::Ordering::Relaxed);
+    canvas.fit_width(max_w)
+}
 pub const JPEG_QUALITY: u8 = 70;
 
 #[cfg(test)]

@@ -615,7 +615,7 @@ impl Capture for X11Capture {
         // Password manager windows, before scaling and JPEG.
         let hide = plan.hidden_after_grab(|| self.x.password_manager_windows());
         black_out(&mut canvas.rgb, canvas.width, canvas.height, 3, plan.region, &hide);
-        let canvas = canvas.fit_width(pixels::frame_width());
+        let canvas = pixels::fit_frame(canvas);
         Ok(Frame {
             jpeg: canvas.jpeg(pixels::JPEG_QUALITY)?,
             width: canvas.width,

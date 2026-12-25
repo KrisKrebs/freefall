@@ -66,6 +66,7 @@ WARM_VENDORS = {"chatgpt", "codex"}
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000
+FOLLOW_UP_CHARS = 2400  # of an earlier task's result with config.follow_ups (400 without)
 
 
 class LiveStartError(ValueError):
@@ -1204,6 +1205,7 @@ class Session:
                 paint_app="" if self.local else cfg.paint_app,
                 read_through=cfg.read_through and not self.local,
                 page_text=cfg.page_text and "page.text" in self.capabilities and not self.local,
+                keep_notes=cfg.keep_notes,
             ),
         )
         if b.cfg.page_text:
@@ -1240,18 +1242,20 @@ class Session:
         none with Memory off, none from another mode, none older than
         HISTORY_TTL_S. Whatever no longer counts is dropped for good."""
         now = self.clock.now()
-        if not self.memory:
+        if not self.memory and not self.cfg.follow_ups:
             self._history.clear()
         self._history = [h for h in self._history if h[1] == self.mode and now - h[0] <= HISTORY_TTL_S]
         return [(q, a, user) for _, _, q, a, user in self._history]
 
     def remember(self, t, outcome):
         """Keep a finished acting task for follow-ups, only while Memory is on."""
-        if not self.memory:
+        if not self.memory and not self.cfg.follow_ups:
             self._history.clear()
             return
         _ = self.history  # expire first
-        self._history.append((self.clock.now(), self.mode, t.title[:300], outcome[:400], t.id in self.user_tasks))
+        # A follow-up asks about what the answer said, not about its one-line summary.
+        keep = FOLLOW_UP_CHARS if self.cfg.follow_ups else 400
+        self._history.append((self.clock.now(), self.mode, t.title[:300], outcome[:keep], t.id in self.user_tasks))
         del self._history[:-TASK_HISTORY]
 
     def turn_busy(self):
@@ -1637,6 +1641,8 @@ class Session:
             else:
                 said = " ".join(b.said[-2:])
                 outcome = result.summary or said or result.status
+                if self.cfg.follow_ups and b.answer_text and b.answer_text not in outcome:
+                    outcome = f"{outcome} Answer shown to the user: {b.answer_text}"
                 if result.status != "done":
                     outcome = (
                         f"not finished ({result.status}); {outcome}"

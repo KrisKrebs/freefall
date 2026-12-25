@@ -225,6 +225,11 @@ class Config:
     # The model may ask for the whole text of the browser page on show
     # (prompt.PAGE_TEXT); only with a client that reads it (capability page.text).
     page_text: bool = False
+    # Notes of the running task the planner sees each turn (see BrainConfig).
+    keep_notes: int = 5
+    # An earlier request of this session and its answer are context for the
+    # next one ("and the monthly rate in total?"), without the user's Memory.
+    follow_ups: bool = False
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
 
