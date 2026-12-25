@@ -243,6 +243,12 @@ class Shell(QObject):
         self.set(expanded=not self._expanded)
 
     @pyqtSlot()
+    def switchMode(self) -> None:
+        """The mode button of the bar: between showing (Guide) and doing
+        (Drive, which asks first). The other modes are in the tray menu."""
+        self.set_mode("guide" if self.mode == "drive" else "drive")
+
+    @pyqtSlot()
     def clearDrawings(self) -> None:
         ids = self.board.clear()
         self.repaint()

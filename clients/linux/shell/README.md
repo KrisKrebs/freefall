@@ -37,7 +37,7 @@ newest `clients/target/*/freefall-linux`. `FREEFALL_BRAIN_PYTHON` and
 |---|---|
 | Type | Enter sends the request. Esc stops a running one. |
 | Talk | Hold the `Mic` button, or the talk shortcut (Wayland: bound through the GlobalShortcuts portal, the desktop asks once; default `Ctrl+Meta+Space`). Speech is transcribed by the brain, locally with `parakeet:v3` unless the settings say otherwise. |
-| Modes (tray menu) | Dry run: plans, posts nothing. Guide: explains and draws, never acts. One app: acts on one named app through its accessibility tree, not the pointer. Drive: your real pointer and keyboard. |
+| Modes (tray menu; the mode button of the bar switches Guide and Drive) | Dry run: plans, posts nothing. Guide: explains and draws, never acts. One app: acts on one named app through its accessibility tree, not the pointer. Drive: your real pointer and keyboard. |
 | Drive | Asked for in the bar, once per run of the bar. On Wayland the desktop's own remote-control dialog asks again. |
 | Open apps | The brain writes `open "Name"`; the client starts the app from its own menu entry (also Flatpak and Snap apps), opens a folder in the file manager or a web link in the browser. Nothing else is run. |
 | Confirmations | Shown in the bar with Yes and No. Nothing risky runs on a timer. |

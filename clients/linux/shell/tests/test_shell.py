@@ -88,6 +88,24 @@ class Events(unittest.TestCase):
         self.assertEqual(s.sent[-1]["data"], {"kind": "cleared", "ids": [], "by": "user"})
 
 
+class ModeButton(unittest.TestCase):
+    def test_the_bar_button_switches_between_showing_and_doing(self):
+        modes = []
+
+        class Probe(Recorder):
+            def set_mode(self, mode, parent=None):
+                modes.append(mode)
+                self.values["mode"] = mode
+
+        s = Probe()
+        s.values["mode"] = "guide"
+        s.switchMode()
+        s.switchMode()
+        s.values["mode"] = "dry-run"
+        s.switchMode()
+        self.assertEqual(modes, ["drive", "guide", "drive"])
+
+
 class DriveQuestion(unittest.TestCase):
     def test_drive_never_starts_before_the_users_yes(self):
         started = []

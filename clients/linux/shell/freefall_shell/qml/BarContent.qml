@@ -158,10 +158,11 @@ Item {
                         visible: shell.talking
                     }
                 }
-                Text {
-                    color: shell.mode === "drive" ? "#ff9f0a" : "#a0a0a8"
-                    font.pixelSize: 12
+                Chip {
+                    // Click: Guide (shows, never acts) <-> Drive (acts, asks first).
+                    tint: shell.mode === "drive" ? "#ccff9f0a" : "#2affffff"
                     text: shell.modeLabel
+                    onClicked: shell.switchMode()
                 }
                 Chip {
                     visible: shell.active || shell.talking
