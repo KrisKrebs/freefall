@@ -40,6 +40,9 @@ pub struct ClientConfig {
     /// Black out password manager windows in every frame (on by default;
     /// `--show-password-managers` turns it off).
     pub hide_password_managers: bool,
+    /// Capabilities the client declares on top of the two every client has
+    /// (the desktop bridge adds `draw` when a shell draws for it).
+    pub capabilities: Vec<String>,
 }
 
 impl ClientConfig {
@@ -53,6 +56,7 @@ impl ClientConfig {
             platform: platform_of(client_name).map(str::to_string),
             owner_token: None,
             hide_password_managers: true,
+            capabilities: Vec::new(),
         }
     }
 }
@@ -205,6 +209,13 @@ pub struct Client<T: Transport> {
     pub results: Vec<CommandResult>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
     refusals: Vec<InputRefusal>,
+    /// Confirmations waiting for the user's answer (`ConfirmPolicy::Ask`):
+    /// the desktop bridge shows them and answers with `reply_confirm`.
+    pub pending: Vec<ConfirmRequest>,
+    /// Some: every text message of the brain is kept here as it arrived, for
+    /// a shell that shows labels, tasks and drawings (the desktop bridge).
+    pub tap: Option<Vec<String>>,
+    audio_seq: u32,
 }
 
 impl<T: Transport> Client<T> {
@@ -236,6 +247,9 @@ impl<T: Transport> Client<T> {
             labels: Vec::new(),
             results: Vec::new(),
             refusals: Vec::new(),
+            pending: Vec::new(),
+            tap: None,
+            audio_seq: 0,
         }
     }
 
@@ -270,6 +284,11 @@ impl<T: Transport> Client<T> {
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        }
+        for extra in &self.cfg.capabilities {
+            if !capabilities.contains(extra) {
+                capabilities.push(extra.clone());
+            }
         }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -465,6 +484,9 @@ impl<T: Transport> Client<T> {
         };
         let event = BrainEvent::parse(&text)?;
         self.handle(&event)?;
+        if let Some(tap) = &mut self.tap {
+            tap.push(text);
+        }
         Ok(Some(event))
     }
 
@@ -488,6 +510,13 @@ impl<T: Transport> Client<T> {
             BrainEvent::Commands(c) => {
                 self.queue.extend(c.cmds.iter().cloned());
                 self.run_queue()?;
+            }
+            BrainEvent::ConfirmRequest(r) if self.cfg.confirm == ConfirmPolicy::Ask && !self.stopped => {
+                // The user answers in the shell (`reply_confirm`). Without an
+                // answer the brain's own countdown ends as a no.
+                self.log
+                    .push(without_typed_text(&format!("confirm asked: {}", r.summary)));
+                self.pending.push(r.clone());
             }
             BrainEvent::ConfirmRequest(r) => {
                 let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
@@ -895,6 +924,11 @@ impl<T: Transport> Client<T> {
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
         let busy = interrupts && (!self.queue.is_empty() || !self.b.input.held().is_empty());
         let d = self.arbiter.observe(e, busy);
+        self.interrupt(d)
+    }
+
+    /// NACK what is queued and let go of held input, for a takeover or a stop.
+    fn interrupt(&mut self, d: Decision) -> Result<Decision, String> {
         let scope = match d {
             Decision::Ignore => return Ok(d),
             Decision::Interrupt => NackScope::UserInput,
@@ -939,6 +973,67 @@ impl<T: Transport> Client<T> {
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
         };
         self.send(ev::CLIENT_STATE, &state)
+    }
+
+    /// The shell's Stop button: the same as Esc twice.
+    pub fn stop_all(&mut self) -> Result<(), String> {
+        self.arbiter.kill.trigger("stopped in the app");
+        self.interrupt(Decision::KillAll).map(|_| ())
+    }
+
+    /// After a stop, before the next request of a long session: frames and
+    /// commands run again. Unanswered confirmations of the stopped task are
+    /// dropped (the brain already took them as a no).
+    pub fn resume(&mut self) {
+        self.stopped = false;
+        self.arbiter.kill.reset();
+        self.pending.clear();
+    }
+
+    /// The user's answer to a confirmation kept in `pending`. Unknown ids
+    /// are ignored: the request may have been dropped by a stop.
+    pub fn reply_confirm(&mut self, confirm_id: &str, approved: bool) -> Result<(), String> {
+        let Some(at) = self.pending.iter().position(|r| r.confirm_id == confirm_id) else {
+            return Ok(());
+        };
+        let r = self.pending.remove(at);
+        let approved = approved && !self.stopped;
+        self.log
+            .push(without_typed_text(&format!("confirm {:?}: {}", approved, r.summary)));
+        self.send(
+            ev::CONFIRM_REPLY,
+            &ConfirmReply {
+                confirm_id: r.confirm_id,
+                approved,
+            },
+        )
+    }
+
+    /// Push-to-talk audio: PCM16, 24 kHz, mono, an even number of bytes.
+    pub fn send_audio(&mut self, pcm: &[u8]) -> Result<(), String> {
+        let even = pcm.len() & !1;
+        if even == 0 {
+            return Ok(());
+        }
+        self.audio_seq += 1;
+        self.t
+            .send_binary(media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, &pcm[..even]))
+    }
+
+    /// The talk keys were released: the brain transcribes what it got.
+    pub fn end_audio(&mut self) -> Result<(), String> {
+        self.send(ev::INPUT_AUDIO_END, &json!({}))
+    }
+
+    /// An event the shell passes through as it is (`draw.event`, `task.*`).
+    pub fn send_event(&mut self, kind: &str, data: &Value) -> Result<(), String> {
+        self.send(kind, data)
+    }
+
+    /// The newest frame sent, with what it shows: a shell maps drawing
+    /// coordinates of that frame onto the screen with it.
+    pub fn last_frame(&self) -> Option<(u32, Mapping)> {
+        self.frames.back().copied()
     }
 
     /// The CLI prints these once at exit, after releasing input.

@@ -32,12 +32,14 @@
 //! (pixels, ownership, paint tracking, the AT-SPI walk, key maps, event
 //! mapping, portal parsing) are pure and tested on any OS.
 
+pub mod app;
 pub mod atspi;
 pub mod ax;
 pub mod display;
 pub mod frames;
 pub mod input;
 pub mod keysyms;
+pub mod mic;
 pub mod monitor;
 pub mod pixels;
 pub mod portal;
@@ -226,6 +228,10 @@ pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("stop") {
         return stop_command(&args[1..], stopfile::default_path(), &mut |line| println!("{line}"));
+    }
+    // The long session a desktop shell drives (`app`).
+    if args.first().map(String::as_str) == Some("app") {
+        return app::main(&args[1..]);
     }
     let (args, max_width) = match take_max_width(args) {
         Ok(split) => split,

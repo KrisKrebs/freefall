@@ -247,18 +247,37 @@ pub fn run_with_output(
     client_name: &str,
     a: &Args,
     backends: Backends,
-    mut hooks: RunHooks,
-    mut output: impl FnMut(String),
+    hooks: RunHooks,
+    output: impl FnMut(String),
 ) -> Result<(), String> {
     // Don't submit a task the client would abandon at once.
     if a.text.is_some() && a.seconds == 0 {
         return Err(TASK_TIMEOUT.into());
     }
+    let cfg = session_config(client_name, a, &backends, hooks.target, hooks.owner_token.clone())?;
+    let verified = cfg.owner_token.is_some();
+    let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
+    let windows_probe = a.fake && a.text.is_none() && cfg.platform.as_deref() == Some("windows");
+    let mut c = Client::new(cfg, t, backends);
+    c.set_user_monitor(hooks.user_events);
+    let created = c.start(Duration::from_secs(5))?;
+    run_session(a, c, created, verified, windows_probe, hooks.consent, output)
+}
+
+/// The session a run opens: mode, owner token and, with `--private`, the
+/// bound app and the display it is on. The desktop bridge (`app`) opens the
+/// same session and keeps it.
+pub fn session_config(
+    client_name: &str,
+    a: &Args,
+    backends: &Backends,
+    target: TargetBinding,
+    owner_token: Option<String>,
+) -> Result<ClientConfig, String> {
     let mut cfg = ClientConfig::new(client_name);
     // A brain this launch started proves its token before anything is sent
     // (Session::start fails otherwise); any other brain is named unverified.
-    cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
-    let verified = cfg.owner_token.is_some();
+    cfg.owner_token = owner_token.or_else(|| owner::from_env(&a.brain));
     cfg.mode = a.mode;
     cfg.hide_password_managers = !a.show_password_managers;
     if let Some(name) = &a.private {
@@ -269,7 +288,7 @@ pub fn run_with_output(
                 [only] => only.id,
                 displays => startup_private_display(
                     cfg.platform.as_deref(),
-                    hooks.target,
+                    target,
                     displays,
                     &backends.capture.windows(),
                 )
@@ -280,15 +299,22 @@ pub fn run_with_output(
         };
         cfg.scope = CaptureScope::Private {
             display,
-            binding: hooks.target,
+            binding: target,
             name: name.clone(),
         };
     }
-    let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
-    let windows_probe = a.fake && a.text.is_none() && cfg.platform.as_deref() == Some("windows");
-    let mut c = Client::new(cfg, t, backends);
-    c.set_user_monitor(hooks.user_events);
-    let created = c.start(Duration::from_secs(5))?;
+    Ok(cfg)
+}
+
+fn run_session(
+    a: &Args,
+    mut c: Client<WsTransport>,
+    created: crate::protocol::SessionCreated,
+    verified: bool,
+    windows_probe: bool,
+    mut consent: Option<consent::Gate>,
+    mut output: impl FnMut(String),
+) -> Result<(), String> {
     // The Windows Start menu check shows its stdout: only the missing key
     // hint, nothing else, and like any bare launch it sends no frame.
     if windows_probe {
@@ -321,7 +347,7 @@ pub fn run_with_output(
         return Ok(());
     };
     // Real runs: the user accepts the recipients before the first frame.
-    if let Some(gate) = &mut hooks.consent {
+    if let Some(gate) = &mut consent {
         // A brain on another machine receives the screen itself.
         let mut recipients = disclosure::recipients(&created, &disclosure::env_base_url);
         recipients.extend(disclosure::brain_recipient(&a.brain));
