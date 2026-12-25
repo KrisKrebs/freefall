@@ -198,6 +198,30 @@ def path_length(pts) -> float:
     return sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
 
 
+def smooth(pts, steps: int = 8):
+    """A freehand path through `pts`: a Catmull-Rom curve, `steps` points per
+    stretch. A model writes a dozen points for an outline; drawn as straight
+    stretches it is a polygon, through a curve it is a line a hand could draw."""
+    pts = [p for i, p in enumerate(pts) if i == 0 or p != pts[i - 1]]
+    if len(pts) < 3:
+        return pts
+    closed = math.dist(pts[0], pts[-1]) < 1.0
+    out = [pts[0]]
+    for i in range(len(pts) - 1):
+        p1, p2 = pts[i], pts[i + 1]
+        p0 = pts[i - 1] if i else (pts[-2] if closed else p1)
+        p3 = pts[i + 2] if i + 2 < len(pts) else (pts[1] if closed else p2)
+        for k in range(1, steps + 1):
+            t = k / steps
+            out.append(
+                tuple(
+                    0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t**3)
+                    for a, b, c, d in zip(p0, p1, p2, p3)
+                )
+            )
+    return out
+
+
 def path_until(pts, length: float):
     """The start of the path `pts`, `length` points long: ink is drawn at a pace."""
     out = [pts[0]]
@@ -237,6 +261,8 @@ class Board:
         if verb == "answer":
             return d["text"]
         s = dict(d, born=now)
+        if verb in INK:
+            s["pts"] = smooth(s["pts"])
         if "id" in s:  # a line with the same id replaces the drawing
             self.shapes = [o for o in self.shapes if o.get("id") != s["id"]]
         if not s.get("keep"):

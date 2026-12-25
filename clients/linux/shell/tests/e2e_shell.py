@@ -38,8 +38,10 @@ def step():
     finished = state["sent"] and state["was_active"] and not shell.active
     if finished and state["done_at"] is None:
         state["done_at"] = now
-    if (state["done_at"] is not None and now > state["done_at"] + 1.5) or now > limit or shell.status in ("Not running", "Läuft nicht"):
+    if (state["done_at"] is not None and now > state["done_at"] + 3.0) or now > limit or shell.status in ("Not running", "Läuft nicht"):
         bar.grabWindow().save(str(out / "bar.png"))
+        if state["drawn"]:  # the finished drawing, after the ink has run out
+            overlay.grabWindow().save(str(out / "overlay-end.png"))
         print(json.dumps({
             "seconds": round(now, 1), "status": shell.status, "connected": shell.connected,
             "talk_keys": shell.talkKeys, "shapes": len(shell.board.shapes), "drew": state["drawn"],

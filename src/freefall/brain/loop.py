@@ -99,6 +99,8 @@ DECIDE_TIMEOUT_S = 8.0
 # The longest wait before the one retry of the done check, whatever a
 # server's Retry-After says: a large value must not hold the step.
 DONE_RETRY_MAX_WAIT_S = 5.0
+# This many drawings in a run are a picture, not a mark on a target.
+PICTURE_MIN_DRAWINGS = 10
 # What the model is told after the client rejected one of its own lines: the
 # line did not run, and it was not the user who stopped it.
 REJECTED_FEEDBACK = "Your last line was rejected and did not run; re-check the screen before acting."
@@ -318,6 +320,9 @@ class BrainConfig:
     # The model sees its own drawings in the screenshots (the client lets
     # the drawing layer into capture). The prompt says which marks are its own.
     draw_visible: bool = False
+    # The user may ask for a picture on the screen: the prompt's picture rule
+    # and a drawing budget that fits one (draw.PICTURE_BUDGET).
+    pictures: bool = False
     # The Freefall app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
     # The client said it opens apps by name (capability `open`): the Linux
@@ -894,7 +899,7 @@ class Brain:
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
         self._turn_verbs: set[str] = set()
-        self.draw_budget = draw.DrawBudget()
+        self.draw_budget = draw.DrawBudget(**(draw.PICTURE_BUDGET if self.cfg.pictures else {}))
         # Repeated-step guard: the action lines of this turn and of the last
         # turn that acted, and how many turns in a row repeated them.
         self._turn_actions: list[str] = []
@@ -939,6 +944,7 @@ class Brain:
         self._draw_refused = False  # a done after only drawings was refused in this run
         self._ran_action = False  # an action (click, type, press, ...) ran in this run
         self._drew = False  # a drawing (box, circle, ...) ran in this run
+        self._drawings = 0  # how many: a picture is many, marking a target is one or two
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -2175,6 +2181,7 @@ class Brain:
                 self._ran_action = True
             elif cmd.verb in draw.ALL_DRAW_VERBS:
                 self._drew = True
+                self._drawings += 1
             self._note_typed(cmd, focused, sends is not None)
         else:
             self._in_opener = ""  # a failed line may have moved focus: the next Return counts
@@ -2546,6 +2553,7 @@ class Brain:
             client_opens=self.cfg.client_opens,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
+            pictures=self.cfg.pictures,
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
@@ -3147,6 +3155,10 @@ class Brain:
             return False
         task = getattr(self, "task", "") or ""
         if show_task(task):
+            return False
+        if self.cfg.pictures and self._drawings >= PICTURE_MIN_DRAWINGS:
+            # A picture the user asked for (prompt.PICTURE_RULE) is the task:
+            # nobody draws ten lines to point at one button.
             return False
         if self._draw_refused and self._answered:
             # After a refusal the model said, with answer, that the task only

@@ -460,3 +460,13 @@ def test_a_linux_client_that_opens_apps_gets_open_instead_of_the_app_search():
         platform="linux", app_client=True, guide=True
     )
     assert system_prompt(platform="windows", app_client=True, client_opens=True) == system_prompt(platform="windows")
+
+
+def test_the_picture_rule_is_only_for_a_client_with_room_for_a_picture():
+    for guide in (False, True):
+        plain = system_prompt(platform="linux", app_client=True, guide=guide)
+        room = system_prompt(platform="linux", app_client=True, guide=guide, pictures=True)
+        assert "be an illustrator" not in plain and "be an illustrator" in room
+        assert system_prompt(platform="linux", guide=guide, pictures=True, draw=False).count("be an illustrator") == 0
+    drive = system_prompt(platform="linux", app_client=True, pictures=True)
+    assert "stroke X1 Y1 X2 Y2 X3 Y3" in drive and "stroke X1 Y1" not in system_prompt(platform="linux", app_client=True)

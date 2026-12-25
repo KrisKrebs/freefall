@@ -207,6 +207,10 @@ class Config:
     max_seconds: float = 120.0
     max_tokens: int = 600
     frames_per_turn: int = 1
+    # A client that draws may be asked for a picture ("draw a cat"): room for
+    # about 45 drawings that stay, and the prompt's picture rule (prompt.py).
+    # Off: drawings mark up the screen, a few at a time.
+    pictures: bool = False
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
 

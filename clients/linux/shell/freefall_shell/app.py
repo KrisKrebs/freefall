@@ -247,7 +247,6 @@ class Shell(QObject):
             self._typed = text
             self.say("you", text)
             self.send({"op": "text", "text": text})
-            self.set(expanded=True)
 
     @pyqtSlot(bool)
     def talk(self, on: bool) -> None:
@@ -359,7 +358,7 @@ class Shell(QObject):
                 "Stop it at any time with the Stop button or the stop shortcut. Allow it for this run?"
             ),
         }
-        self.set(status="Waiting for you", expanded=True)
+        self.set(status="Waiting for you")
         self.changed.emit()
 
     def set_mic(self, source: str) -> None:
@@ -397,7 +396,7 @@ class Shell(QObject):
         self.brain = QProcess(self)
         self.brain.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         keys = {k: v for k, v in settings.read_keys().items() if k not in os.environ}
-        self.brain.setProcessEnvironment(self.environment(keys | {"FREEFALL_OWNER_TOKEN": self.token}))
+        self.brain.setProcessEnvironment(self.environment(keys | settings.brain_env(self.values) | {"FREEFALL_OWNER_TOKEN": self.token}))
         self.brain.readyReadStandardOutput.connect(self.brain_output)
         self.brain.finished.connect(self.brain_finished)
         self.brain.start(command[0], command[1:] + settings.brain_args(self.values, port))

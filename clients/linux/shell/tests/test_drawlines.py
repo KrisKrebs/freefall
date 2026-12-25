@@ -67,12 +67,15 @@ class Lifetime(unittest.TestCase):
 
     def test_ink_is_drawn_at_its_pace(self):
         b = dl.Board()
-        b.add(dl.parse("pen 0 0 100 0 0 100 speed=100"), now=0.0)
+        b.add(dl.parse("pen 0 0 100 0 speed=100"), now=0.0)
         self.assertEqual(b.visible(0.5)[0]["pts"], [(0, 0), (50.0, 0.0)])
-        self.assertEqual(b.visible(1.5)[0]["pts"], [(0, 0), (100, 0), (100.0, 50.0)])
-        self.assertEqual(b.visible(5.0)[0]["pts"], [(0, 0), (100, 0), (100, 100)])
-        self.assertTrue(b.animating(1.0))
-        self.assertEqual(b.visible(2.0 + dl.FADE_S + 0.1), [])  # the wait starts when the ink is down
+        self.assertEqual(b.visible(5.0)[0]["pts"], [(0, 0), (100, 0)])
+        self.assertTrue(b.animating(0.5))
+        self.assertEqual(b.visible(1.0 + dl.FADE_S + 0.1), [])  # the wait starts when the ink is down
+        b.add(dl.parse("pen 0 0 100 0 0 100 speed=100"), now=10.0)  # a bend is drawn as a curve, at the same pace
+        early, late = b.visible(10.5)[0]["pts"], b.visible(11.5)[0]["pts"]
+        self.assertLess(len(early), len(late))
+        self.assertEqual(b.visible(15.0)[0]["pts"][-1], (100.0, 100.0))
 
     def test_erase_clear_and_the_answer_card(self):
         b = dl.Board()
@@ -98,3 +101,20 @@ class Lifetime(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Smooth(unittest.TestCase):
+    def test_a_freehand_path_is_a_curve_through_its_points(self):
+        pts = [(0.0, 0.0), (10.0, 10.0), (20.0, 0.0), (30.0, 10.0)]
+        out = dl.smooth(pts)
+        self.assertEqual(len(out), 1 + 3 * 8)
+        for p in pts:  # it passes through every point the model wrote
+            self.assertTrue(any(abs(p[0] - q[0]) < 1e-9 and abs(p[1] - q[1]) < 1e-9 for q in out), p)
+        self.assertNotAlmostEqual(out[4][1], out[4][0])  # between the points it leaves the straight stretch
+        self.assertEqual(dl.smooth(pts[:2]), pts[:2])  # two points stay a straight line
+
+    def test_ink_on_the_board_is_smoothed_and_lines_are_not(self):
+        b = dl.Board()
+        b.add(dl.parse("stroke 0 0 10 10 20 0 30 10 keep"), 0.0)
+        b.add(dl.parse("line 0 0 30 10 keep"), 0.0)
+        self.assertEqual([len(s["pts"]) for s in b.shapes], [25, 2])

@@ -16,6 +16,7 @@ from pathlib import Path
 
 MODES = ("dry-run", "guide", "background", "drive")
 DEFAULTS = {
+    "max_tokens": 3000,
     "mode": "dry-run",
     "private": "",  # the app Background mode acts on
     "provider": "",  # empty: what the brain's own config says
@@ -108,6 +109,16 @@ def brain_command() -> list[str] | None:
         return [python, "-m", "freefall.cli", "serve", "--host", "127.0.0.1"]
     packaged = shutil.which("freefall")
     return [packaged, "brain"] if packaged else None
+
+
+def brain_env(values: dict) -> dict[str, str]:
+    """Settings the brain reads from its environment. A picture the user asks
+    for is a long reply of draw lines; the brain's own limit is for a few
+    clicks (room a reply does not use costs nothing)."""
+    env = {"FREEFALL_PICTURES": "1"}  # this client draws: a picture may be asked for
+    if values.get("max_tokens"):
+        env["FREEFALL_MAX_TOKENS"] = str(int(values["max_tokens"]))
+    return env
 
 
 def brain_args(values: dict, port: int) -> list[str]:

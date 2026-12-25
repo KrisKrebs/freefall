@@ -44,6 +44,7 @@ newest `clients/target/*/freefall-linux`. `FREEFALL_BRAIN_PYTHON` and
 | Confirmations | Shown in the bar with Yes and No. Nothing risky runs on a timer. |
 | Stop | The Stop button, Esc in the bar, the stop shortcut (`Meta+Esc` on Wayland, Esc twice on X11) or `freefall-linux stop`. A stop ends the request; the next request starts again. |
 | Drawings | Boxes, circles, arrows, ink, numbered steps, labels and cards land on the overlay, on the frame they were planned on. The answer card is shown in the bar. `Clear drawings` in the tray menu tells the brain too. |
+| Pictures | Asked for a picture ("draw a dragon"), the brain draws it on the screen: 20 to 45 coloured strokes that stay, smoothed to curves and inked in as they arrive. The bar turns this on for its brain (`FREEFALL_PICTURES=1`, and `max_tokens` in the settings for the longer reply); it needs a strong model. Named with an app ("in KolourPaint"), it is drawn there with the mouse. `Clear drawings` in the tray menu wipes it. |
 
 Before the first frame leaves the computer the bridge asks for consent, names
 who receives the screen, and the bar shows that question as it is.

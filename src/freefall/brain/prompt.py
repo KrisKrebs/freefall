@@ -136,6 +136,24 @@ def _platform_prompt(platform: str | None = None) -> str:
 
 SYSTEM_PROMPT = _platform_prompt()
 
+# A picture the user asks for ("draw a cat"), on a client with room for one
+# (config `pictures`). Without this rule a model marks up the screen as it
+# does for a how-to: three shapes and a label.
+PICTURE_RULE = """- A picture is different. When the user asks you to draw something for its own sake (a cat, a house, a character, a sketch of an idea), be an illustrator, not a teacher: draw it large in the emptiest part of the screen, out of stroke paths that follow the outlines (10 to 40 points each), with circle, ellipse and line where they fit. Give it what makes it recognisable: the face, eyes, ears, limbs, tail, pattern, the ground it stands on. Use a few fitting colours (color=) and line widths (width=3 to 8), and end every line with keep so the picture stays. A good picture takes 20 to 45 lines; plan it so that the parts meet and nothing overlaps by accident."""
+_GUIDE_SHOW_LINE = """- Then show where on screen: point at the first thing to use, step badges in order for a sequence, and box, circle or arrow for anything else the answer mentions. At most 6 drawings, labels of 1-5 words."""
+_GUIDE_PICTURE = (
+    PICTURE_RULE + " The limit of 6 drawings does not apply to it, and its answer is one short sentence naming what you drew."
+)
+_DRAW_ERASE_LINE = """erase @id | clear                         (remove a named drawing, or all)"""
+_DRAW_INK_LINES = """line X1 Y1 X2 Y2  or  stroke X1 Y1 X2 Y2 X3 Y3 ...   (a straight line, a smooth freehand path through the points)
+Options at the end of a drawing: @id (names it), color=red or color=#RRGGBB, width=N, keep (stays until erased; otherwise it fades after a few seconds)."""
+_DRAW_QUESTION_LINE = """- When the user asks a question instead of giving a task, write the answer in full with answer "...", then done."""
+_DRIVE_PICTURE = (
+    PICTURE_RULE
+    + " Draw it on the screen like this unless the user names an app or asks for a paint program: then draw it there"
+    ' with the mouse as said below. After the picture, done "what you drew".'
+)
+
 # With the Freefall app as the client, `open "Name"` opens and switches apps in
 # every mode. The terminal runner has no such command and keeps Spotlight.
 _MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps."""
@@ -273,6 +291,7 @@ def system_prompt(
     client_opens: bool = False,
     draw: bool = True,
     draw_visible: bool = False,
+    pictures: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
@@ -293,6 +312,8 @@ def system_prompt(
     the v1 Guide prompt and no drawing section.
     draw_visible: the drawings are in the screenshots (capability
     `draw.visible`): the prompt says which marks are the model's own.
+    pictures: the client has room for a picture (config `pictures`): the
+    picture rule, and in Drive the line and stroke commands.
     """
     platform = resolve_platform(platform)
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
@@ -304,6 +325,13 @@ def system_prompt(
         prompt = prompt.replace(_LINUX_SEARCH_LINE, _LINUX_OPEN_LINES).replace(
             "wait MS ", LINUX_OPEN_COMMAND_LINE + "wait MS ", 1
         )
+    if pictures and draw:
+        if guide:
+            prompt = prompt.replace(_GUIDE_SHOW_LINE, _GUIDE_SHOW_LINE + "\n" + _GUIDE_PICTURE)
+        else:
+            prompt = prompt.replace(_DRAW_ERASE_LINE, _DRAW_INK_LINES + "\n" + _DRAW_ERASE_LINE).replace(
+                _DRAW_QUESTION_LINE, _DRAW_QUESTION_LINE + "\n" + _DRIVE_PICTURE
+            )
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
     if space == "norm1000":
