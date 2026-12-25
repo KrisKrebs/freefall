@@ -1,9 +1,11 @@
 """The shell's logic and its painter, without a desktop (QT_QPA_PLATFORM=offscreen)."""
 
 import os
+import tempfile
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()  # the tests never touch the user's settings
 
 from PyQt6.QtGui import QColor, QImage, QPainter  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
@@ -84,6 +86,34 @@ class Events(unittest.TestCase):
         s.clearDrawings()
         self.assertEqual(s.board.shapes, [])
         self.assertEqual(s.sent[-1]["data"], {"kind": "cleared", "ids": [], "by": "user"})
+
+
+class DriveQuestion(unittest.TestCase):
+    def test_drive_never_starts_before_the_users_yes(self):
+        started = []
+
+        class Probe(Recorder):
+            def start_bridge(self):
+                if self.values["mode"] == "drive" and not self.drive_ok:
+                    self.ask_to_drive()
+                    return
+                started.append(self.values["mode"])
+
+            def stop_bridge(self):
+                pass
+
+        s = Probe()
+        s.values["mode"], s.back = "drive", "guide"
+        s.restart_bridge()
+        self.assertEqual((started, s.question["kind"]), ([], "drive"))
+        s.answer(False)
+        self.assertEqual((started, s.values["mode"], s.question), (["guide"], "guide", {}))
+        s.values["mode"] = "drive"
+        s.restart_bridge()
+        s.answer(True)
+        self.assertEqual(started, ["guide", "drive"])
+        s.restart_bridge()  # the yes holds for this run of the bar
+        self.assertEqual(started, ["guide", "drive", "drive"])
 
 
 class Painter(unittest.TestCase):

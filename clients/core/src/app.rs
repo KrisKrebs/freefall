@@ -138,6 +138,47 @@ impl Mic for NoMic {
     fn stop(&mut self) {}
 }
 
+/// A recording played back as the microphone, at the pace it was spoken:
+/// the path from the talk keys to the brain's speech-to-text, without a
+/// sound device (`--fake`).
+pub struct TapeMic {
+    pcm: Vec<u8>,
+    sent: usize,
+    started: Option<Instant>,
+}
+
+impl TapeMic {
+    /// `pcm` is PCM16, 24 kHz, mono.
+    pub fn new(pcm: Vec<u8>) -> Self {
+        TapeMic {
+            pcm,
+            sent: 0,
+            started: None,
+        }
+    }
+}
+
+impl Mic for TapeMic {
+    fn start(&mut self) -> Result<(), String> {
+        self.sent = 0;
+        self.started = Some(Instant::now());
+        Ok(())
+    }
+    fn read(&mut self) -> Vec<u8> {
+        let Some(started) = self.started else {
+            return Vec::new();
+        };
+        // 24000 samples of two bytes a second, whole samples only.
+        let due = ((started.elapsed().as_secs_f64() * 24000.0) as usize * 2).min(self.pcm.len() & !1);
+        let chunk = self.pcm[self.sent.min(due)..due].to_vec();
+        self.sent = due;
+        chunk
+    }
+    fn stop(&mut self) {
+        self.started = None;
+    }
+}
+
 /// Loudness of PCM16 audio from 0 to 1 (root mean square), for the bar's level meter.
 pub fn level(pcm: &[u8]) -> f64 {
     let samples = pcm.len() / 2;
@@ -555,13 +596,13 @@ mod tests {
         assert!(c.pending.is_empty());
     }
 
-    struct TapeMic {
+    struct ChunkMic {
         on: bool,
         chunks: Vec<Vec<u8>>,
         log: Vec<&'static str>,
     }
 
-    impl Mic for TapeMic {
+    impl Mic for ChunkMic {
         fn start(&mut self) -> Result<(), String> {
             self.on = true;
             self.log.push("start");
@@ -585,7 +626,7 @@ mod tests {
         let (mut c, mut brain) = session(Mode::DryRun, ConfirmPolicy::Ask);
         // Half-scale samples: a level the meter shows.
         let loud: Vec<u8> = std::iter::repeat_n(16384i16.to_le_bytes(), 2400).flatten().collect();
-        let mut mic = TapeMic {
+        let mut mic = ChunkMic {
             on: false,
             chunks: vec![loud.clone(), loud],
             log: Vec::new(),
@@ -617,6 +658,22 @@ mod tests {
             .map(|e| e["level"].as_f64().unwrap())
             .collect();
         assert!(!meter.is_empty() && meter.iter().all(|l| (l - 0.5).abs() < 0.01), "{meter:?}");
+    }
+
+    #[test]
+    fn a_tape_plays_at_the_pace_it_was_spoken() {
+        let mut tape = TapeMic::new(vec![1; 4801]);
+        assert!(tape.read().is_empty(), "nothing before the keys go down");
+        tape.start().unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        let first = tape.read();
+        assert!(first.len() >= 1440 && first.len() < 4800 && first.len() % 2 == 0, "{}", first.len());
+        std::thread::sleep(Duration::from_millis(120));
+        let rest = tape.read();
+        assert_eq!(first.len() + rest.len(), 4800, "whole samples, each once");
+        assert!(tape.read().is_empty());
+        tape.stop();
+        assert!(tape.read().is_empty());
     }
 
     #[test]

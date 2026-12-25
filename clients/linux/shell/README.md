@@ -1,0 +1,89 @@
+# The Freefall bar for Linux
+
+The headless Linux client runs one request from a terminal. This is the rest
+of the desktop experience: a tray icon, a bar to type or talk to, the user's
+own answer to confirmations, real pointer and keyboard input (Drive mode),
+and an overlay the brain draws on (Guide mode).
+
+```
+tray icon + bar + overlay   (this folder: Python, PyQt6/QML)
+        | JSON lines on stdin/stdout
+freefall-linux app          (clients/linux/src/app.rs, clients/core/src/app.rs)
+        | WebSocket, owner token
+freefall serve              (the brain, started by the bar)
+```
+
+## Run it
+
+Needs: the distribution's PyQt6 with QtQuick (`python3-pyqt6`,
+`python3-pyqt6.qtquick` on Debian and Ubuntu), `pw-record` (`pipewire-bin`)
+for push to talk, and a build of `freefall-linux` with the `pipewire`
+feature. On KDE Plasma 6 the bar and the overlay are layer-shell surfaces
+(`qml6-module-org-kde-layershell`); elsewhere they are ordinary windows that
+ask to stay on top.
+
+```
+cd clients && cargo build --release -p freefall-linux --features pipewire
+clients/linux/shell/freefall-shell          # or: clients/linux/shell/install.sh
+```
+
+From a checkout the bar uses the checkout's `.venv` for the brain and the
+newest `clients/target/*/freefall-linux`. `FREEFALL_BRAIN_PYTHON` and
+`FREEFALL_LINUX_CLIENT` name others.
+
+## What it does
+
+| | |
+|---|---|
+| Type | Enter sends the request. Esc stops a running one. |
+| Talk | Hold the `Mic` button, or the talk shortcut (Wayland: bound through the GlobalShortcuts portal, the desktop asks once; default `Ctrl+Meta+Space`). Speech is transcribed by the brain, locally with `parakeet:v3` unless the settings say otherwise. |
+| Modes (tray menu) | Dry run: plans, posts nothing. Guide: explains and draws, never acts. One app: acts on one named app through its accessibility tree, not the pointer. Drive: your real pointer and keyboard. |
+| Drive | Asked for in the bar, once per run of the bar. On Wayland the desktop's own remote-control dialog asks again. |
+| Confirmations | Shown in the bar with Yes and No. Nothing risky runs on a timer. |
+| Stop | The Stop button, Esc in the bar, the stop shortcut (`Meta+Esc` on Wayland, Esc twice on X11) or `freefall-linux stop`. A stop ends the request; the next request starts again. |
+| Drawings | Boxes, circles, arrows, ink, numbered steps, labels and cards land on the overlay, on the frame they were planned on. The answer card is shown in the bar. `Clear drawings` in the tray menu tells the brain too. |
+
+Before the first frame leaves the computer the bridge asks for consent, names
+who receives the screen, and the bar shows that question as it is.
+
+## Settings
+
+`~/.config/freefall/shell.json` (all optional):
+
+```json
+{
+  "mode": "guide",
+  "provider": "anthropic:claude-haiku-5-5",
+  "providers": ["chatgpt:", "anthropic:claude-haiku-5-5"],
+  "stt": "parakeet:v3",
+  "mic": "alsa_input.usb-My_Headset-00.mono-fallback",
+  "talk_key": "CTRL+LOGO+space",
+  "speak": false
+}
+```
+
+Keys for hosted models are read from the environment, or from
+`~/.config/freefall/keys.env` (`NAME=value` lines; used only when the file is
+yours and no one else can read it). They are passed to the brain only.
+
+## Limits on Linux
+
+- Wayland shows no global keys to a client: the stop is the stop shortcut,
+  not Esc twice, and the bar cannot see that you took the pointer over.
+- A full-screen frame on Wayland cannot leave password managers out. Use One
+  app mode (`--private`) when one is open, or close it.
+- Drawings on an accessibility element (`box #3`) are refused; the brain
+  draws at coordinates instead.
+- The overlay covers one screen: the one the frame was captured from must be
+  the one the overlay is on.
+- Live mode (a realtime voice model) is not wired up.
+
+## Tests
+
+```
+cd clients && cargo test -p freefall-client-core -p freefall-linux
+cd clients/linux/shell && QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests
+```
+
+`tests/e2e_shell.py` runs the whole bar once on the current display (Xvfb is
+enough) and `tests/e2e_windows.py` opens the windows without a brain.

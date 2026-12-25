@@ -20,6 +20,7 @@ import os
 import secrets
 import shutil
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -66,6 +67,8 @@ GERMAN = {
     "Model": "Modell",
     "Brain default": "Vorgabe des Planers",
     "Read answers aloud": "Antworten vorlesen",
+    "Microphone": "Mikrofon",
+    "Desktop default": "Vorgabe des Desktops",
     "Clear drawings": "Zeichnungen löschen",
     "Restart": "Neu starten",
     "Quit": "Beenden",
@@ -132,6 +135,7 @@ class Shell(QObject):
         self._expanded = False
         self._provider = ""
         self.drive_ok = False
+        self.back = "dry-run"  # the mode to return to when Drive is declined
         self.quitting = False
         self.brain: QProcess | None = None
         self.bridge: QProcess | None = None
@@ -228,7 +232,10 @@ class Shell(QObject):
             self.drive_ok = yes
             if not yes:
                 self.values["mode"] = q.get("back", "dry-run")
+                settings.save(self.values)
+            self.changed.emit()
             self.restart_bridge()
+            return
         self.changed.emit()
 
     @pyqtSlot()
@@ -275,20 +282,26 @@ class Shell(QObject):
                 return
             self.values["private"] = name.strip()
         self.values["mode"] = mode
+        self.back = back if back != "drive" else "dry-run"
         settings.save(self.values)
-        if mode == "drive" and not self.drive_ok:
-            self.stop_bridge()
-            self._question = {
-                "kind": "drive",
-                "back": back if back != "drive" else "dry-run",
-                "text": self.t(
-                    "Drive mode moves your real pointer and types on your real keyboard, in every app. "
-                    "Stop it at any time with the Stop button or the stop shortcut. Allow it for this run?"
-                ),
-            }
-            self.set(expanded=True)
-            self.changed.emit()
-            return
+        self.restart_bridge()
+
+    def ask_to_drive(self) -> None:
+        """Drive mode starts only after the user's yes, once per run of the bar."""
+        self._question = {
+            "kind": "drive",
+            "back": self.back,
+            "text": self.t(
+                "Drive mode moves your real pointer and types on your real keyboard, in every app. "
+                "Stop it at any time with the Stop button or the stop shortcut. Allow it for this run?"
+            ),
+        }
+        self.set(status="Waiting for you", expanded=True)
+        self.changed.emit()
+
+    def set_mic(self, source: str) -> None:
+        self.values["mic"] = source
+        settings.save(self.values)
         self.restart_bridge()
 
     def set_provider(self, provider: str) -> None:
@@ -348,6 +361,9 @@ class Shell(QObject):
         client = settings.client_binary()
         if not client:
             self.fail(self.t("freefall-linux was not found"))
+            return
+        if self.values["mode"] == "drive" and not self.drive_ok:
+            self.ask_to_drive()
             return
         self.set(status="Connecting", connected=False, active=False, talking=False, stopped=False)
         self.buffer = b""
@@ -569,6 +585,21 @@ def tray_icon(active: bool = False) -> QIcon:
     return QIcon(pix)
 
 
+def microphones() -> list[tuple[str, str]]:
+    """The sound sources of the desktop as (PipeWire name, description),
+    without the monitors of outputs."""
+    try:
+        out = subprocess.run(["pactl", "-f", "json", "list", "sources"], capture_output=True, text=True, timeout=3)
+        sources = json.loads(out.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+    return [
+        (s["name"], s.get("description") or s["name"])
+        for s in sources
+        if isinstance(s, dict) and s.get("name") and not s["name"].endswith(".monitor")
+    ]
+
+
 def build_tray(app: QApplication, shell: Shell, bar) -> QSystemTrayIcon:
     tray = QSystemTrayIcon(tray_icon(), app)
     menu = QMenu()
@@ -597,6 +628,14 @@ def build_tray(app: QApplication, shell: Shell, bar) -> QSystemTrayIcon:
         action.triggered.connect(lambda _=False, p=provider: shell.set_provider(p))
         model_group.addAction(action)
         models.addAction(action)
+    mics = menu.addMenu(shell.t("Microphone"))
+    mic_group = QActionGroup(mics)
+    for source, label in [("", shell.t("Desktop default"))] + microphones():
+        action = QAction(label, mics, checkable=True)
+        action.setChecked(source == shell.values["mic"])
+        action.triggered.connect(lambda _=False, s=source: shell.set_mic(s))
+        mic_group.addAction(action)
+        mics.addAction(action)
     speak = QAction(shell.t("Read answers aloud"), menu, checkable=True)
     speak.setChecked(bool(shell.values["speak"]))
 

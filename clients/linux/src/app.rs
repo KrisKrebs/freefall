@@ -36,7 +36,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use freefall_client_core::app::{self, Control, Mic, NoMic};
+use freefall_client_core::app::{self, Control, Mic, NoMic, TapeMic};
 use freefall_client_core::consent::{self, Gate};
 use freefall_client_core::disclosure;
 use freefall_client_core::fakes;
@@ -300,7 +300,11 @@ fn run(a: &AppArgs) -> Result<(), String> {
         gate.check(&recipients, &mut |line| log(line))?;
     }
     let mut mic: Box<dyn Mic> = if a.run.fake {
-        Box::new(NoMic)
+        // A recording as the microphone (tests of the path to the brain).
+        match std::env::var_os("FREEFALL_FAKE_MIC") {
+            Some(path) => Box::new(TapeMic::new(std::fs::read(&path).map_err(|e| format!("FREEFALL_FAKE_MIC: {e}"))?)),
+            None => Box::new(NoMic),
+        }
     } else {
         Box::new(PipeWireMic::new(a.mic.clone()))
     };
